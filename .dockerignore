@@ -1,8 +1,5 @@
 **
 !requirements-api.txt
-!alembic.ini
-!migrations/env.py
-!migrations/versions/*.py
 !src/main.py
 !src/api/*.py
 !src/ai/completions.py

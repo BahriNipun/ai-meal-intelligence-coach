@@ -7,8 +7,7 @@ trigger:
       - environments/dev/variables.yml
       - src/**
       - tests/**
-      - migrations/**
-      - alembic.ini
+      - database/meal-coach.sql
       - requirements-api.txt
       - compose.yaml
       - Dockerfile
@@ -88,7 +87,7 @@ stages:
               docker load -i api.tar
               pwsh -NoProfile -File "$BUILD_SOURCESDIRECTORY/pipelines/verify-image.ps1" -ImageId "$(cat id)"
               sha256sum id api.tar > "$BUILD_ARTIFACTSTAGINGDIRECTORY/checked.sha256"
-            displayName: Verify migrations, readiness and offline meal persistence
+            displayName: Verify schema setup, readiness and offline meal persistence
           - publish: $(Build.ArtifactStagingDirectory)/checked.sha256
             artifact: checksums
 

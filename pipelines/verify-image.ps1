@@ -49,7 +49,7 @@ try {
     }
     Write-Output 'PASS offline meal saved and retrieved'
 } catch {
-    Invoke-MealCompose logs --tail 40 migrate api
+    Invoke-MealCompose logs --tail 40 postgres api
     throw
 } finally {
     # Only the randomly named CI project and its temporary tag are removed.

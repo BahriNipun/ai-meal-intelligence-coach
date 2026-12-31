@@ -10,8 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from alembic import command
-from alembic.config import Config
+import psycopg
 from fastapi.testclient import TestClient
 import pgserver
 from sqlalchemy.exc import OperationalError
@@ -31,7 +30,9 @@ class PostgresApiTest(unittest.TestCase):
                                     AI_MEAL_ANALYSIS_MODEL="azure-chat",
                                     AI_MEAL_SUGGESTION_MODEL="qwen",
                                     AI_PHOTO_MODEL="vision"))
-        command.upgrade(Config("alembic.ini"), "head")
+        schema = Path(__file__).resolve().parents[1] / "database/meal-coach.sql"
+        with psycopg.connect(server.get_uri()) as connection:
+            connection.execute(schema.read_text(encoding="utf-8"))
         from main import app
         from ai import gateway
         from database.postgres import engine

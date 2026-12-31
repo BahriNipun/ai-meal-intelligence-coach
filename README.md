@@ -4,11 +4,11 @@ This Python API powers the [Meal Coach React frontend](https://github.com/cloud-
 
 **[FastAPI setup](#local-fastapi-and-postgresql-preview) · [Legacy Functions](#legacy-functions-setup) · [API reference](#api-reference) · [Technical design](#technical-design) · [Tests](#tests) · [Roadmap](#roadmap)**
 
-> **Development demo** — Use an isolated database and synthetic data only. The profile picker allows access to other profiles. The supplied SQL disables row-level security on several tables. Function keys do not establish profile ownership. Keep this environment private.
+> **Development demo** — Use an isolated database and synthetic data only. The profile picker allows access to other profiles. The legacy Supabase SQL disables row-level security on several tables. Function keys do not establish profile ownership. Keep this environment private.
 
 ## Local FastAPI and PostgreSQL preview
 
-This migration runs alongside the Azure Functions and Supabase setup described below.
+FastAPI runs alongside the Azure Functions and Supabase setup described below.
 Start Docker Desktop with Linux containers and run these commands from the repository root.
 The preview has **no authentication**. Keep it on loopback with synthetic profiles only.
 
@@ -23,14 +23,21 @@ docker compose up -d --no-build api
 docker compose ps -a
 ```
 
-Compose waits for PostgreSQL, runs `alembic upgrade head` in the one-shot `migrate`
-service, then starts the non-root API on container port 8080. Expect `migrate` to exit
-with code 0. Once `api` is healthy, open [Swagger UI](http://127.0.0.1:7072/docs)
+PostgreSQL runs [the local schema](database/meal-coach.sql) on first startup with
+a fresh volume. Compose waits for PostgreSQL before starting the API. Existing volumes
+keep their data and skip initialization. To create missing tables and indexes on an
+existing local volume, run `docker compose exec -T postgres psql -U meal -d meal_coach -v ON_ERROR_STOP=1 -1 -f /docker-entrypoint-initdb.d/meal-coach.sql`.
+
+In Azure, the infrastructure pipeline owns schema setup. Keep the local SQL identical
+to `pipelines/scripts/meal-coach.sql` in `ai-platform-infrastructure`.
+The API image only runs the application.
+
+Once `api` is healthy, open [Swagger UI](http://127.0.0.1:7072/docs)
 or run the read-only smoke test.
 
 ```powershell
 .\tests\smoke-api.ps1
-docker compose logs --tail 30 migrate api
+docker compose logs --tail 30 postgres api
 ```
 
 The container uses `http://127.0.0.1:7072/api` on the host. It shares the existing
@@ -40,8 +47,7 @@ set `$env:MEAL_API_PORT = "7071"` and repeat the Compose startup command.
 Pass `-BaseUrl http://127.0.0.1:7071` to the smoke test in that case.
 
 Use `docker compose stop api` to stop only the containerized API. Leave PostgreSQL
-running while the host API needs it. The initial migration creates tables in an empty
-database and does not import Supabase data.
+running while the host API needs it.
 
 Compose defaults to offline mode. For later gateway testing, set `MEAL_GATEWAY_URL` to
 a URL reachable **from the container** and `MEAL_GATEWAY_KEY` to a virtual key before
@@ -60,7 +66,7 @@ without Azure credentials or a live gateway. The pipeline uses Ubuntu 24.04 host
 | --- | --- |
 | Validate | Validate Compose and run the Functions and FastAPI suites in separate Python 3.11 environments. |
 | Build | Build the API once and export its Docker image ID and archive as the `candidate` artifact. |
-| Verify | Scan the archive with Trivy. High or Critical findings fail the job. Boot the exact image with a new PostgreSQL volume, apply migrations, check readiness and verify offline meal persistence. Record SHA-256 checksums. |
+| Verify | Scan the archive with Trivy. High or Critical findings fail the job. Boot the exact image with a new PostgreSQL volume, check schema setup, check readiness and verify offline meal persistence. Record SHA-256 checksums. |
 | Publish | After verification, successful non-PR runs on `main` automatically push the verified image to dev ACR. The job checks the archive again and publishes `dev-image-digests/images.env`. |
 
 Review [dev variables](environments/dev/variables.yml).
@@ -85,7 +91,6 @@ python -m venv .venv/api
 .\.venv\api\Scripts\python -m pip install -r requirements-api.txt
 docker compose up -d --wait postgres
 $env:DATABASE_URL = "postgresql+psycopg://meal:local-demo@127.0.0.1:55432/meal_coach"
-.\.venv\api\Scripts\python -m alembic upgrade head
 .\.venv\api\Scripts\python -m uvicorn main:app --app-dir src --host 127.0.0.1 --port 7071 --no-access-log
 ```
 
@@ -94,7 +99,6 @@ The frontend can keep its existing `/api` paths. Run only one host on port 7071.
 Open [Swagger UI](http://127.0.0.1:7071/docs) for request and response schemas.
 The API limits POST requests to 8 MiB plus 64 KiB of multipart overhead.
 
-The initial migration targets an empty database and imports no Supabase data.
 Stop the API with Ctrl+C and run `docker compose stop postgres` to retain the local volume.
 
 ### Enterprise AI Gateway
@@ -123,7 +127,7 @@ gateway with `X-Application-Name: meal-intelligence-coach`. Use opaque IDs only.
 The readiness endpoint checks database access independently of AI availability.
 
 Run the PostgreSQL integration test separately. It starts a disposable local server,
-applies Alembic migrations and exercises the HTTP API with synthetic data and mocked AI.
+loads the local SQL schema and exercises the HTTP API with synthetic data and mocked AI.
 
 ```powershell
 .\.venv\api\Scripts\python -m pip install pgserver==0.1.4
@@ -161,7 +165,7 @@ On macOS or Linux, use `python3.11 -m venv .venv` and `source .venv/bin/activate
 
 Open the SQL editor in a fresh Supabase development project. Review and run [src/database/suprabase.sql](src/database/suprabase.sql). The filename is spelled `suprabase.sql` in this repository. It creates the tables and indexes used by the API.
 
-The script is a development bootstrap. Review its final `disable row level security` statements before running it. Do not apply it to a shared or production database. Existing tables may need separate migrations because `create table if not exists` leaves their columns unchanged.
+The script is a development bootstrap. Review its final `disable row level security` statements before running it. Do not apply it to a shared or production database. Existing table definitions are left unchanged.
 
 ### 3. Configure local settings
 

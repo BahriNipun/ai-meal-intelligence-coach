@@ -1,16 +1,8 @@
-"""Initial schema for an empty PostgreSQL database."""
-from alembic import op
-
-revision = "001"
-down_revision = None
-
-
-def upgrade():
-    op.execute("""
+-- PostgreSQL 16. The platform and local Compose use the same schema.
 -- =========================
 -- USERS
 -- =========================
-create table users (
+create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   email text unique,
   created_at timestamp with time zone default now(),
@@ -20,7 +12,7 @@ create table users (
 -- =========================
 -- MEALS
 -- =========================
-create table meals (
+create table if not exists meals (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references users(id) on delete cascade,
 
@@ -31,13 +23,13 @@ create table meals (
   created_at timestamp with time zone default now()
 );
 
-create index idx_meals_user_id on meals(user_id);
-create index idx_meals_time on meals(meal_time);
+create index if not exists idx_meals_user_id on meals(user_id);
+create index if not exists idx_meals_time on meals(meal_time);
 
 -- =========================
 -- MEAL ANALYSIS (AI OUTPUT)
 -- =========================
-create table meal_analysis (
+create table if not exists meal_analysis (
   id uuid primary key default gen_random_uuid(),
   meal_id uuid references meals(id) on delete cascade,
 
@@ -53,12 +45,12 @@ create table meal_analysis (
   created_at timestamp with time zone default now()
 );
 
-create index idx_analysis_meal_id on meal_analysis(meal_id);
+create index if not exists idx_analysis_meal_id on meal_analysis(meal_id);
 
 -- =========================
 -- GLUCOSE READINGS
 -- =========================
-create table glucose_readings (
+create table if not exists glucose_readings (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references users(id) on delete cascade,
   meal_id uuid references meals(id) on delete set null,
@@ -70,13 +62,13 @@ create table glucose_readings (
   created_at timestamp with time zone default now()
 );
 
-create index idx_glucose_user_id on glucose_readings(user_id);
-create index idx_glucose_time on glucose_readings(recorded_at);
+create index if not exists idx_glucose_user_id on glucose_readings(user_id);
+create index if not exists idx_glucose_time on glucose_readings(recorded_at);
 
 -- =========================
--- USER PATTERNS (MOAT)
+-- USER PATTERNS
 -- =========================
-create table user_patterns (
+create table if not exists user_patterns (
   user_id uuid primary key references users(id) on delete cascade,
 
   avg_spike numeric,
@@ -94,7 +86,7 @@ create table user_patterns (
 -- =========================
 -- INSIGHTS
 -- =========================
-create table insights (
+create table if not exists insights (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references users(id) on delete cascade,
   meal_id uuid references meals(id) on delete cascade,
@@ -105,13 +97,13 @@ create table insights (
   created_at timestamp with time zone default now()
 );
 
-create index idx_insights_user_id on insights(user_id);
+create index if not exists idx_insights_user_id on insights(user_id);
 
 
 -- =========================
 -- food_patterns (to track patterns related to specific foods across meals)
 -- =========================
-create table food_patterns (
+create table if not exists food_patterns (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references users(id) on delete cascade,
 
@@ -124,10 +116,5 @@ create table food_patterns (
   last_updated timestamp with time zone default now()
 );
 
-create index idx_food_user on food_patterns(user_id);
-create index idx_insights_meal on insights(meal_id);
-""")
-
-
-def downgrade():
-    raise RuntimeError("The initial schema contains user data. Restore a backup instead.")
+create index if not exists idx_food_user on food_patterns(user_id);
+create index if not exists idx_insights_meal on insights(meal_id);

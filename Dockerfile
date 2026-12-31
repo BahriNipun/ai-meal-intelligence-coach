@@ -11,8 +11,6 @@ RUN apk upgrade --no-cache \
     && python -m pip uninstall -y setuptools wheel pip \
     && addgroup -g 10001 meal && adduser -D -H -u 10001 -G meal meal
 
-COPY alembic.ini ./
-COPY migrations/ migrations/
 COPY src/ src/
 
 USER 10001:10001
