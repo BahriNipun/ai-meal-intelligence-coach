@@ -3,3 +3,6 @@ variables:
   serviceConnection: sc-dev
   registry: acrnipunailabsdev
   imageRepository: meal/meal-api
+  gitopsRepository: BahriNipun/ai-platform-infrastructure
+  gitopsBranch: main
+  gitopsPath: gitops/applications/meal-api

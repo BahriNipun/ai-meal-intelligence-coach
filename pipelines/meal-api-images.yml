@@ -42,6 +42,13 @@ stages:
               "$py" -m pip check
               "$py" -m unittest discover -s tests -t . -v
             displayName: Test FastAPI with disposable PostgreSQL and simulated gateway
+          - bash: |
+              set -euo pipefail
+              py="$AGENT_TEMPDIRECTORY/api/bin/python"
+              "$py" -m pip install -q PyYAML==6.0.3
+              "$py" -m unittest discover -s pipelines -v
+              bash pipelines/test-promotion.sh
+            displayName: Test GitOps promotion and PR retries offline
 
   - stage: Build
     dependsOn: Validate
@@ -130,3 +137,41 @@ stages:
                     IMAGE_REPOSITORY: $(imageRepository)
                 - publish: $(Build.ArtifactStagingDirectory)/images.env
                   artifact: ${{ variables.environmentName }}-image-digests
+
+  - stage: Promote
+    dependsOn: Publish
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - job: PromoteDev
+        displayName: Propose Meal API release in GitOps
+        steps:
+          - checkout: self
+            persistCredentials: false
+          - download: current
+            artifact: ${{ variables.environmentName }}-image-digests
+
+          - bash: |
+              set -euo pipefail
+              git clone --depth 1 --branch "$BASE" "https://github.com/$REPO.git" "$AGENT_TEMPDIRECTORY/platform"
+              python3 -m venv "$AGENT_TEMPDIRECTORY/promote"
+              py="$AGENT_TEMPDIRECTORY/promote/bin/python"
+              "$py" -m pip install --quiet PyYAML==6.0.3
+              "$py" pipelines/promote.py "$ARTIFACT/images.env" "$AGENT_TEMPDIRECTORY/platform/$APP" "$REGISTRY.azurecr.io/$IMAGE_REPOSITORY"
+            displayName: Validate release and render the updated Meal API manifests
+            env:
+              BASE: $(gitopsBranch)
+              REPO: $(gitopsRepository)
+              APP: $(gitopsPath)
+              IMAGE_REPOSITORY: $(imageRepository)
+              REGISTRY: $(registry)
+              ARTIFACT: $(Pipeline.Workspace)/${{ variables.environmentName }}-image-digests
+
+          - bash: bash pipelines/open-promotion.sh
+            displayName: Open a platform pull request for review
+            env:
+              GH_TOKEN: $(GITOPS_GITHUB_TOKEN)
+              BASE: $(gitopsBranch)
+              REPO: $(gitopsRepository)
+              APP: $(gitopsPath)
+              TARGET_ENV: $(environmentName)
+              ARTIFACT: $(Pipeline.Workspace)/${{ variables.environmentName }}-image-digests

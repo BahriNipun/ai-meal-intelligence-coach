@@ -63,16 +63,31 @@ without Azure credentials or a live gateway. The pipeline uses Ubuntu 24.04 host
 
 | Stage | Check |
 | --- | --- |
-| Validate | Validate Compose and run the FastAPI tests with disposable PostgreSQL and a simulated gateway on Python 3.11. |
+| Validate | Test GitOps promotion, validate Compose and run the FastAPI tests with disposable PostgreSQL and a simulated gateway on Python 3.11. |
 | Build | Build the API once and export its Docker image ID and archive as the `candidate` artifact. |
 | Verify | Scan the archive with Trivy. High or Critical findings fail the job. Boot the exact image with a new PostgreSQL volume, check schema setup, check readiness and verify offline meal persistence. Record SHA-256 checksums. |
 | Publish | After verification, successful non-PR runs on `main` automatically push the verified image to dev ACR. The job checks the archive again and publishes `dev-image-digests/images.env`. |
+| Promote | Verify the digest and source commit, render the Meal API overlay with Kustomize and open an infrastructure PR on successful non-PR builds of `main`. |
 
 Review [dev variables](environments/dev/variables.yml).
 Authorize the pipeline for the `dev` environment and `sc-dev` service connection
 with push access to `acrnipunailabsdev.azurecr.io/meal/meal-api`. Configure branch
 control for `refs/heads/main` on those protected resources. Tags combine the Git
-commit and build ID. No stage edits GitOps manifests or deploys to AKS.
+commit and build ID.
+
+### GitOps promotion
+
+Merge the Meal API Deployment and Service into `BahriNipun/ai-platform-infrastructure`
+on `main` first. Set `GITOPS_GITHUB_TOKEN` as a secret Azure Pipelines variable
+with **Contents** and **Pull requests** read/write access scoped to that repository.
+Only the PR step receives the token. The pipeline reads the public platform repo anonymously.
+
+Review the generated `promote/meal-api-<build ID>` PR and merge it for Flux to reconcile.
+Promotion changes only the image in `gitops/applications/meal-api/deployment.yaml`.
+The first release stays at zero replicas until shared PostgreSQL and runtime secrets
+are ready. Enable one replica in a separate platform PR. Later promotions preserve scale.
+An unchanged digest needs no PR. Retrying the same build reuses its branch or reports
+the existing PR, including closed PRs. Verify the build ID before merging older proposals.
 
 To run the container verification locally after building the image, use PowerShell 7
 with Docker Desktop running. The script creates an isolated project with dynamic
