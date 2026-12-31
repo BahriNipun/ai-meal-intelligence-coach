@@ -34,9 +34,7 @@ class RegistrationTests(unittest.TestCase):
             response = self.post({"email": email, "displayName": "Test"})
         output = "\n".join(logs.output)
         self.assertIn("User registration completed", output)
-        self.assertIn("Registration request body:", output)
-        self.assertIn("Created user:", output)
-        self.assertIn("Creating user with email 'test@example.com' and display name 'Test'", output)
+        self.assertNotIn(email, output)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.get_body()), {
             "email": email, "Result": "User onboarded successfully"
@@ -56,6 +54,19 @@ class RegistrationTests(unittest.TestCase):
     def test_missing_email(self):
         self.assertEqual(self.post({}).status_code, 400)
         self.db.table.assert_not_called()
+
+    def test_registration_outage(self):
+        for error in (httpx.ConnectError("private"), APIError({"code": "503", "message": "private"})):
+            with self.subTest(error=type(error)), self.assertLogs(level="ERROR") as logs:
+                self.execute.side_effect = error
+                response = self.post({"email": "private@example.com"})
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(json.loads(response.get_body()),
+                                 {"error": "User registration temporarily unavailable"})
+                event = json.loads(logs.records[0].getMessage())
+                self.assertEqual(event["event"], "user_registration_failed")
+                self.assertEqual(event["status"], 503)
+                self.assertNotIn("private", str(logs.output))
 
     def test_failed_insert(self):
         self.execute.return_value.data = []

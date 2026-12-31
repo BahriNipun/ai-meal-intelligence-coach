@@ -1,0 +1,5 @@
+variables:
+  environmentName: dev
+  serviceConnection: sc-dev
+  registry: acrnipunailabsdev
+  imageRepository: meal/meal-api

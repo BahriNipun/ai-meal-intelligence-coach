@@ -55,12 +55,8 @@ class MealLoggingTests(unittest.TestCase):
         self.assertIn("lower than your previous meal average", json.loads(response.get_body())["insights"][0])
         output = "\n".join(logs.output)
         self.assertIn("Meal processing completed", output)
-        self.assertIn("Saving meal for user 550e8400-e29b-41d4-a716-446655440000: 'private-meal' (type: 'lunch')", output)
-        self.assertIn("Saved analysis for meal meal-id", output)
-        self.assertIn("Meal request body:", output)
-        self.assertIn("private-estimate", output)
-        self.assertTrue(all(r.levelname == "DEBUG" for r in logs.records
-                            if "private-estimate" in r.getMessage()))
+        self.assertNotIn("private-meal", output)
+        self.assertNotIn("private-estimate", output)
 
     def test_invalid_requests_never_insert(self):
         for body in (b"{", b"[]", b'{"userId":"invalid","mealText":"rice"}',

@@ -8,7 +8,27 @@ from models.payload import User
 from database.user_repository import EmailAlreadyRegistered
 from services.user_service import fetch_all_users, create_user_account
 
-app =func.Blueprint()
+app = func.Blueprint()
+
+
+def user_storage_error(exc, operation):
+    code = str(exc.code) if isinstance(exc, APIError) else None
+    unavailable = isinstance(exc, httpx.TransportError) or (
+        code is not None and len(code) == 3 and code.isdecimal() and code.startswith("5")
+    )
+    status = 503 if unavailable else 500
+    logging.error(json.dumps({
+        "event": "user_" + operation + "_failed",
+        "message": f"User {operation} failed",
+        "status": status,
+        "error_type": type(exc).__name__,
+        "storage_code": code,
+    }))
+    message = f"User {operation} temporarily unavailable" if unavailable else f"User {operation} failed"
+    return func.HttpResponse(json.dumps({"error": message}), status_code=status,
+                             mimetype="application/json")
+
+
 
 @app.route(route="users", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def get_users(req: func.HttpRequest) -> func.HttpResponse:
@@ -46,27 +66,14 @@ def get_users(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
 
-    except Exception as e:
-        code = str(e.code) if isinstance(e, APIError) else None
-        unavailable = isinstance(e, httpx.TransportError) or (
-            code is not None and len(code) == 3 and code.isdecimal() and code.startswith("5")
-        )
-        logging.error("User lookup failed (%s, code=%s, all=%s, limit=%d, offset=%d)",
-                      type(e).__name__, code, mode, limit, offset)
-        message = "User lookup temporarily unavailable" if unavailable else "User lookup failed"
-        return func.HttpResponse(
-            json.dumps({"error": message}),
-            status_code=503 if unavailable else 500,
-            mimetype="application/json"
-        )
-
+    except Exception as exc:
+        return user_storage_error(exc, "lookup")
 
 
 @app.route(route="users", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def create_users(req: func.HttpRequest) -> func.HttpResponse:
     try:
         logging.info("Received user registration request")
-        logging.debug("Registration request body: %r", req.get_body())
         request_payload, error = validate_payload(req, User)
 
         if error:
@@ -78,7 +85,7 @@ def create_users(req: func.HttpRequest) -> func.HttpResponse:
             )
 
         result = create_user_account(request_payload)
-        logging.info("User registration completed for %r", request_payload.email)
+        logging.info("User registration completed")
 
         return func.HttpResponse(
             json.dumps(result),
@@ -94,9 +101,4 @@ def create_users(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
     except Exception as exc:
-        logging.error("User registration failed (%s)", type(exc).__name__)
-        return func.HttpResponse(
-            json.dumps({"error": "User registration failed"}),
-            status_code=500,
-            mimetype="application/json"
-        )
+        return user_storage_error(exc, "registration")

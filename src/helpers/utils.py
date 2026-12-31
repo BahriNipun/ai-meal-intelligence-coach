@@ -1,4 +1,3 @@
-import azure.functions as func
 import json
 import logging
 import re
@@ -35,7 +34,7 @@ def extract_foods(meal_text, candidates):
     return list(foods.values())
 
 
-def validate_payload(req: func.HttpRequest, model_class):
+def validate_payload(req, model_class):
     try:
         request_body = req.get_json()
         request_payload = model_class.model_validate(request_body)

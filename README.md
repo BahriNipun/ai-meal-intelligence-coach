@@ -1,10 +1,134 @@
-# Meal Coach · Azure Functions API
+# Meal Coach API
 
-This Python API powers the [Meal Coach React frontend](https://github.com/cloud-demo-projects/demo-agentic-ai-frontend#readme). It stores meal journals in Supabase Postgres, requests nutrition estimates from Azure OpenAI and compares each meal with the selected profile's history.
+This Python API powers the [Meal Coach React frontend](https://github.com/cloud-demo-projects/demo-agentic-ai-frontend#readme). The FastAPI host stores journals in PostgreSQL and sends AI requests through Enterprise AI Gateway. The legacy Azure Functions host uses Supabase and Azure OpenAI.
 
-**[Run locally](#run-locally) · [API reference](#api-reference) · [Technical design](#technical-design) · [Tests](#tests) · [Roadmap](#roadmap)**
+**[FastAPI setup](#local-fastapi-and-postgresql-preview) · [Legacy Functions](#legacy-functions-setup) · [API reference](#api-reference) · [Technical design](#technical-design) · [Tests](#tests) · [Roadmap](#roadmap)**
 
 > **Development demo** — Use an isolated database and synthetic data only. The profile picker allows access to other profiles. The supplied SQL disables row-level security on several tables. Function keys do not establish profile ownership. Keep this environment private.
+
+## Local FastAPI and PostgreSQL preview
+
+This migration runs alongside the Azure Functions and Supabase setup described below.
+Start Docker Desktop with Linux containers and run these commands from the repository root.
+The preview has **no authentication**. Keep it on loopback with synthetic profiles only.
+
+### Run the complete stack in Docker
+
+No host Python installation or AI gateway is required. Build once and rebuild after code changes.
+The explicit `--load` makes the image available to Compose when Buildx uses a container builder.
+
+```powershell
+docker buildx build --load --tag meal-coach-api:local .
+docker compose up -d --no-build api
+docker compose ps -a
+```
+
+Compose waits for PostgreSQL, runs `alembic upgrade head` in the one-shot `migrate`
+service, then starts the non-root API on container port 8080. Expect `migrate` to exit
+with code 0. Once `api` is healthy, open [Swagger UI](http://127.0.0.1:7072/docs)
+or run the read-only smoke test.
+
+```powershell
+.\tests\smoke-api.ps1
+docker compose logs --tail 30 migrate api
+```
+
+The container uses `http://127.0.0.1:7072/api` on the host. It shares the existing
+`meals` PostgreSQL volume with the Python setup below. A write through either API is
+visible to both. To use the frontend's default port, stop the host Uvicorn process,
+set `$env:MEAL_API_PORT = "7071"` and repeat the Compose startup command.
+Pass `-BaseUrl http://127.0.0.1:7071` to the smoke test in that case.
+
+Use `docker compose stop api` to stop only the containerized API. Leave PostgreSQL
+running while the host API needs it. The initial migration creates tables in an empty
+database and does not import Supabase data.
+
+Compose defaults to offline mode. For later gateway testing, set `MEAL_GATEWAY_URL` to
+a URL reachable **from the container** and `MEAL_GATEWAY_KEY` to a virtual key before
+repeating the Compose startup command. The Docker Desktop default is
+`http://host.docker.internal:4000/v1`. A host gateway bound only to loopback may
+require a shared Docker network. Model alias variables are the same for both setups.
+
+### Azure DevOps CI
+
+Select the GitHub repository `BahriNipun/ai-meal-intelligence-coach` and choose
+**Existing Azure Pipelines YAML file** with `/pipelines/meal-api-images.yml`.
+PRs targeting `main` and relevant changes on `main` run validation, build and verification
+without Azure credentials or a live gateway. The pipeline uses Ubuntu 24.04 hosted agents.
+
+| Stage | Check |
+| --- | --- |
+| Validate | Validate Compose and run the Functions and FastAPI suites in separate Python 3.11 environments. |
+| Build | Build the API once and export its Docker image ID and archive as the `candidate` artifact. |
+| Verify | Scan the archive with Trivy. High or Critical findings fail the job. Boot the exact image with a new PostgreSQL volume, apply migrations, check readiness and verify offline meal persistence. Record SHA-256 checksums. |
+| Publish | After verification, successful non-PR runs on `main` automatically push the verified image to dev ACR. The job checks the archive again and publishes `dev-image-digests/images.env`. |
+
+Review [dev variables](environments/dev/variables.yml).
+Authorize the pipeline for the `dev` environment and `sc-dev` service connection
+with push access to `acrnipunailabsdev.azurecr.io/meal/meal-api`. Configure branch
+control for `refs/heads/main` on those protected resources. Tags combine the Git
+commit and build ID. No stage edits GitOps manifests or deploys to AKS.
+
+To run the container verification locally after building the image, use PowerShell 7
+with Docker Desktop running. The script creates an isolated project with dynamic
+loopback ports and removes its test containers, volume and temporary image tag on exit.
+
+```powershell
+$id = docker image inspect meal-coach-api:local --format '{{.Id}}'
+pwsh -NoProfile -File pipelines/verify-image.ps1 -ImageId $id
+```
+
+### Run FastAPI on the host with Python 3.11
+
+```powershell
+python -m venv .venv/api
+.\.venv\api\Scripts\python -m pip install -r requirements-api.txt
+docker compose up -d --wait postgres
+$env:DATABASE_URL = "postgresql+psycopg://meal:local-demo@127.0.0.1:55432/meal_coach"
+.\.venv\api\Scripts\python -m alembic upgrade head
+.\.venv\api\Scripts\python -m uvicorn main:app --app-dir src --host 127.0.0.1 --port 7071 --no-access-log
+```
+
+Check [readiness](http://127.0.0.1:7071/health/ready) and [list profiles](http://127.0.0.1:7071/api/users).
+The frontend can keep its existing `/api` paths. Run only one host on port 7071.
+Open [Swagger UI](http://127.0.0.1:7071/docs) for request and response schemas.
+The API limits POST requests to 8 MiB plus 64 KiB of multipart overhead.
+
+The initial migration targets an empty database and imports no Supabase data.
+Stop the API with Ctrl+C and run `docker compose stop postgres` to retain the local volume.
+
+### Enterprise AI Gateway
+
+Without a virtual key, meals save with `analysis_unavailable` and AI-only operations return 503.
+The FastAPI host ignores Functions settings and direct Azure credentials.
+For the host Python setup, start the gateway separately and set these variables in the Uvicorn shell **before startup**.
+Use a gateway virtual key authorized for your selected aliases. Keep the master key out of the API.
+The example uses PowerShell 7 and shows the default URL and model aliases.
+
+```powershell
+$env:AI_GATEWAY_BASE_URL = "http://127.0.0.1:4000/v1"
+$env:AI_GATEWAY_API_KEY = Read-Host "Meal API virtual key" -MaskInput
+$env:AI_MEAL_ANALYSIS_MODEL = "azure-chat"
+$env:AI_MEAL_SUGGESTION_MODEL = "qwen"
+$env:AI_PHOTO_MODEL = "azure-chat"
+```
+
+The gateway needs a reachable inference service for `qwen` and an Azure deployment for
+`azure-chat`. Photos require a vision-capable deployment. The API requests non-streamed JSON
+and validates the returned fields locally. There is no direct Azure fallback.
+
+Each request produces a JSON log message with the route template, method, status,
+duration and correlation ID. The API returns `X-Correlation-ID` and passes it to the
+gateway with `X-Application-Name: meal-intelligence-coach`. Use opaque IDs only.
+The readiness endpoint checks database access independently of AI availability.
+
+Run the PostgreSQL integration test separately. It starts a disposable local server,
+applies Alembic migrations and exercises the HTTP API with synthetic data and mocked AI.
+
+```powershell
+.\.venv\api\Scripts\python -m pip install pgserver==0.1.4
+.\.venv\api\Scripts\python tests/test_postgres_api.py
+```
 
 ## Features
 
@@ -17,7 +141,7 @@ This Python API powers the [Meal Coach React frontend](https://github.com/cloud-
 
 AI scores and suggestions currently exclude measured glucose. The frontend displays linked readings separately.
 
-## Run locally
+## Legacy Functions setup
 
 ### 1. Prepare the development environment
 
@@ -99,7 +223,7 @@ Paged routes default to `limit=20&offset=0` and accept up to 100 records per pag
 
 ### Try a suggestion
 
-After creating a synthetic profile in the UI, run the following in PowerShell. This makes a live Azure OpenAI request and may incur charges.
+After creating a synthetic profile in the UI, run the following in PowerShell. This requests a live model completion and may incur charges.
 
 ```powershell
 $base = 'http://localhost:7071/api'
@@ -115,9 +239,9 @@ Invoke-RestMethod -Method Post -Uri "$base/users/$($demo.id)/meal-suggestions" -
 ```mermaid
 sequenceDiagram
     participant UI as React app
-    participant API as Azure Functions
-    participant DB as Supabase Postgres
-    participant AI as Azure OpenAI
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    participant AI as Enterprise AI Gateway
     UI->>API: POST /api/meals
     API->>DB: Save the meal first
     API->>AI: Request structured nutrition estimates
@@ -138,12 +262,12 @@ sequenceDiagram
 
 | Layer | Implementation |
 | --- | --- |
-| HTTP | [function_app.py](src/function_app.py) registers [route blueprints](src/routes/) for profiles, meals, photos and glucose. Routes declare Function-level authorization. |
-| Orchestration | [meal_service.py](src/services/meal_service.py) coordinates persistence, history reconstruction, analysis and suggestion context. |
-| Model integration | [azureopenai_client.py](src/ai/azureopenai_client.py) calls Azure OpenAI. [meal_prompt.py](src/ai/meal_prompt.py) defines text and image analysis instructions. |
+| HTTP | [main.py](src/main.py) registers [native routes](src/api/routes.py) and [response schemas](src/api/schemas.py). |
+| Orchestration | [journal.py](src/services/journal.py) coordinates persistence, history reconstruction, analysis and suggestion context. |
+| Model integration | [gateway.py](src/ai/gateway.py) selects model aliases and [completions.py](src/ai/completions.py) handles model requests. [meal_prompt.py](src/ai/meal_prompt.py) defines text and image analysis instructions. |
 | Validation | [Pydantic models](src/models/) validate estimates, requests and readings. [utils.py](src/helpers/utils.py) filters ingredient names against the submitted description. |
 | Coaching | [pattern_engine.py](src/helpers/pattern_engine.py) summarizes scores. [insight_engine.py](src/helpers/insight_engine.py) compares prior meals and generates coaching. |
-| Storage | [Repositories](src/database/) use the Supabase client. Meal descriptions, analyses, review snapshots, ingredient totals and manual glucose readings are stored separately. |
+| Storage | [PostgreSQL repositories](src/database/postgres.py) use SQLAlchemy and psycopg. Meal descriptions, analyses, review snapshots, ingredient totals and manual glucose readings are stored separately. |
 
 ### Scores and historical data
 
@@ -165,7 +289,7 @@ All three statuses represent a saved meal. Reposting can create duplicates. If t
 
 ## Tests
 
-Run the suite from `src/` in the activated environment.
+Run the legacy Functions suite from `src/` in the activated environment.
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -177,7 +301,7 @@ The tests use mocked cloud clients. They cover profile handling, meal persistenc
 
 Proposed work, in priority order. These features are not included in the current MVP.
 
-1. **Access and privacy** — Authenticate users, authorize each profile operation, enforce row-level policies, remove sensitive request logging and support account deletion.
+1. **Access and privacy** — Authenticate users, authorize each profile operation, enforce row-level policies, audit remaining identifiers in logs and support account deletion.
 2. **Data corrections** — Edit and delete meals and readings, recompute affected food patterns and prevent duplicate submissions.
 3. **Personalized requests** — Save dietary goals, preferences, allergies and exclusions. Allow opt-in use of relevant linked glucose observations with timing and uncertainty.
 4. **Reliability** — Add live integration tests, evaluate scoring consistency and report uncertainty in estimates.

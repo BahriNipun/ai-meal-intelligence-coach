@@ -1,0 +1,58 @@
+x-database: &database
+  DATABASE_URL: postgresql+psycopg://meal:local-demo@postgres:5432/meal_coach
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: meal_coach
+      POSTGRES_USER: meal
+      POSTGRES_PASSWORD: local-demo
+    ports:
+      - "127.0.0.1:${MEAL_DB_PORT:-55432}:5432"
+    volumes:
+      - meals:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meal -d meal_coach"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: ${MEAL_API_IMAGE:-meal-coach-api:local}
+    pull_policy: never
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment: *database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: ${MEAL_API_IMAGE:-meal-coach-api:local}
+    build: .
+    environment:
+      <<: *database
+      AI_GATEWAY_BASE_URL: ${MEAL_GATEWAY_URL:-http://host.docker.internal:4000/v1}
+      AI_GATEWAY_API_KEY: ${MEAL_GATEWAY_KEY:-}
+      AI_MEAL_ANALYSIS_MODEL: ${AI_MEAL_ANALYSIS_MODEL:-azure-chat}
+      AI_MEAL_SUGGESTION_MODEL: ${AI_MEAL_SUGGESTION_MODEL:-qwen}
+      AI_PHOTO_MODEL: ${AI_PHOTO_MODEL:-azure-chat}
+    ports:
+      - "127.0.0.1:${MEAL_API_PORT:-7072}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+volumes:
+  meals:

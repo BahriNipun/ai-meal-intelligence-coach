@@ -21,4 +21,3 @@ class AnalysisRepository(BaseRepository):
             raise Exception("Analysis insert failed")
 
         logging.info("Saved analysis for meal %s", database_meal_id)
-        logging.debug("Saved meal analysis: %s", analysis_res.data)

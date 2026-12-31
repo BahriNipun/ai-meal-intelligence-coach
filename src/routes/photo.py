@@ -1,39 +1,20 @@
-import io
 import json
 import logging
 
 import azure.functions as func
 import httpx
 from openai import OpenAIError
-from PIL import Image, ImageOps
+from PIL import Image
+from helpers.photo import MAX_BYTES, MAX_PIXELS, prepare_photo
 
 from ai.azureopenai_client import analyze_photo
 
 app = func.Blueprint()
-MAX_BYTES = 8 * 1024 * 1024
-MAX_PIXELS = 25_000_000
 
 
 def respond(data, status):
     return func.HttpResponse(json.dumps(data), status_code=status, mimetype="application/json",
                              headers={"Cache-Control": "no-store"})
-
-
-def prepare_photo(raw):
-    with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as image:
-        if image.width * image.height > MAX_PIXELS:
-            raise Image.DecompressionBombError()
-        if getattr(image, "is_animated", False):
-            raise ValueError("Animated image")
-        image.thumbnail((1536, 1536))
-        oriented = ImageOps.exif_transpose(image)
-        # Flatten alpha against white and omit EXIF, location and other metadata.
-        rgba = oriented.convert("RGBA")
-        clean = Image.new("RGB", rgba.size, "white")
-        clean.paste(rgba, mask=rgba.getchannel("A"))
-        output = io.BytesIO()
-        clean.save(output, format="JPEG", quality=88)
-        return output.getvalue()
 
 
 @app.route(route="analyze_photo", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
@@ -58,7 +39,7 @@ def upload_meal_photo(req: func.HttpRequest) -> func.HttpResponse:
     if len(raw) > MAX_BYTES:
         return respond({"error": "Choose a photo up to 8 MB."}, 413)
     try:
-        image = prepare_photo(raw)
+        image = prepare_photo(raw, MAX_PIXELS)
     except Image.DecompressionBombError:
         return respond({"error": "Choose a photo up to 25 megapixels."}, 413)
     except (OSError, ValueError, SyntaxError):

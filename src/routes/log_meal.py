@@ -57,7 +57,6 @@ def list_meals(req: func.HttpRequest) -> func.HttpResponse:
 def log_meal(req: func.HttpRequest) -> func.HttpResponse:
     try:
         logging.info("Received meal logging request")
-        logging.debug("Meal request body: %r", req.get_body())
 
         request_payload, error = validate_payload(req, MealLog)
 

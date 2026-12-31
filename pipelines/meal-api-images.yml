@@ -1,0 +1,141 @@
+trigger:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - pipelines/**
+      - environments/dev/variables.yml
+      - src/**
+      - tests/**
+      - migrations/**
+      - alembic.ini
+      - requirements-api.txt
+      - compose.yaml
+      - Dockerfile
+      - .dockerignore
+
+pr:
+  branches:
+    include: [main]
+
+variables:
+  - template: ../environments/dev/variables.yml
+
+pool:
+  vmImage: ubuntu-24.04
+
+lockBehavior: sequential
+
+stages:
+  - stage: Validate
+    jobs:
+      - job: Tests
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.11'
+          - bash: |
+              set -euo pipefail
+              docker compose config --quiet
+              python -m venv "$AGENT_TEMPDIRECTORY/legacy"
+              py="$AGENT_TEMPDIRECTORY/legacy/bin/python"
+              "$py" -m pip install -q -r src/requirements.txt
+              cd src
+              "$py" -m unittest discover -s tests -v
+            displayName: Check Compose and legacy Functions regressions
+          - bash: |
+              set -euo pipefail
+              python -m venv "$AGENT_TEMPDIRECTORY/api"
+              py="$AGENT_TEMPDIRECTORY/api/bin/python"
+              "$py" -m pip install -q -r requirements-api.txt pgserver==0.1.4
+              "$py" -m pip check
+              "$py" tests/test_postgres_api.py -v
+            displayName: Test FastAPI with disposable PostgreSQL and simulated gateway
+
+  - stage: Build
+    dependsOn: Validate
+    jobs:
+      - job: Candidate
+        steps:
+          - bash: |
+              set -euo pipefail
+              out="$BUILD_ARTIFACTSTAGINGDIRECTORY"
+              docker buildx build --load --tag meal-coach-api:ci .
+              docker image inspect --format '{{.Id}}' meal-coach-api:ci > "$out/id"
+              docker save -o "$out/api.tar" "$(cat "$out/id")"
+            displayName: Build and export the API by image ID
+          - publish: $(Build.ArtifactStagingDirectory)
+            artifact: candidate
+
+  - stage: Verify
+    dependsOn: Build
+    jobs:
+      - job: ScanAndStart
+        steps:
+          - download: current
+            artifact: candidate
+          - bash: |
+              set -euo pipefail
+              cd "$PIPELINE_WORKSPACE/candidate"
+              docker run --rm -v "$PWD/api.tar:/image.tar:ro" \
+                aquasec/trivy:0.71.0@sha256:016eae51fdcf989332a5404af7e8f625cd5d95d7c0907a221d080a996f556500 \
+                image --input /image.tar --scanners vuln --severity HIGH,CRITICAL \
+                --exit-code 1 --no-progress --timeout 15m
+            displayName: Block High and Critical vulnerabilities
+          - bash: |
+              set -euo pipefail
+              cd "$PIPELINE_WORKSPACE/candidate"
+              docker load -i api.tar
+              pwsh -NoProfile -File "$BUILD_SOURCESDIRECTORY/pipelines/verify-image.ps1" -ImageId "$(cat id)"
+              sha256sum id api.tar > "$BUILD_ARTIFACTSTAGINGDIRECTORY/checked.sha256"
+            displayName: Verify migrations, readiness and offline meal persistence
+          - publish: $(Build.ArtifactStagingDirectory)/checked.sha256
+            artifact: checksums
+
+  - stage: Publish
+    dependsOn: Verify
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: PublishDev
+        environment: ${{ variables.environmentName }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: none
+                - download: current
+                  artifact: candidate
+                - download: current
+                  artifact: checksums
+                - bash: |
+                    set -euo pipefail
+                    cd "$PIPELINE_WORKSPACE/candidate"
+                    sha256sum -c ../checksums/checked.sha256
+                    docker load -i api.tar
+                  displayName: Restore verified candidate
+                - task: AzureCLI@2
+                  displayName: Publish verified API image to dev ACR
+                  inputs:
+                    azureSubscription: ${{ variables.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      export DOCKER_CONFIG="$(mktemp -d)"
+                      trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+                      id=$(cat "$PIPELINE_WORKSPACE/candidate/id")
+                      [[ "$id" =~ ^sha256:[a-f0-9]{64}$ ]]
+                      az acr login --name "$REGISTRY"
+                      repo="$REGISTRY.azurecr.io/$IMAGE_REPOSITORY"
+                      tag="$repo:$BUILD_SOURCEVERSION-$BUILD_BUILDID"
+                      docker tag "$id" "$tag"
+                      docker push "$tag" | tee "$AGENT_TEMPDIRECTORY/push.log"
+                      digest=$(awk '$2 == "digest:" {print $3}' "$AGENT_TEMPDIRECTORY/push.log")
+                      [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+                      printf 'SOURCE_COMMIT=%s\nMEAL_API_IMAGE=%s@%s\n' \
+                        "$BUILD_SOURCEVERSION" "$repo" "$digest" > "$BUILD_ARTIFACTSTAGINGDIRECTORY/images.env"
+                  env:
+                    REGISTRY: $(registry)
+                    IMAGE_REPOSITORY: $(imageRepository)
+                - publish: $(Build.ArtifactStagingDirectory)/images.env
+                  artifact: ${{ variables.environmentName }}-image-digests

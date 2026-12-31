@@ -4,8 +4,7 @@ from database.base_repository import BaseRepository
 from postgrest.exceptions import APIError
 
 
-class EmailAlreadyRegistered(Exception):
-    pass
+from database.errors import EmailAlreadyRegistered
 
 class UserRepository(BaseRepository):
 
@@ -28,7 +27,6 @@ class UserRepository(BaseRepository):
         email = request_payload.email
         display_name = request_payload.displayName
         user_id = str(uuid.uuid4())
-        logging.info("Creating user with email %r and display name %r", email, display_name)
 
         try:
             user_insert = self.db.table("users").insert({
@@ -45,7 +43,6 @@ class UserRepository(BaseRepository):
             raise Exception("Failed to insert user")
 
         logging.info("Saved user %s", user_id)
-        logging.debug("Created user: %s", user_insert.data)
         return {
             "email": email,
             "display_name": display_name

@@ -89,13 +89,11 @@ class InsightEngine:
         if not insights:
             insights.append(f"Estimated glycemic impact: {analysis['glycemicImpact']}.")
 
-        logging.debug("Generating food insights from meal: %r", meal_text)
         food_insights = [
             f"{row['food_name']}: average estimated impact {row['avg_score']}/10 "
             f"across {row['count']} previous meals."
             for row in food_history if row["count"] >= 2
         ]
         logging.info("Generated %d food insights for user %s", len(food_insights), user_id)
-        logging.debug("Generated food insights: %s", food_insights)
         insights.extend(food_insights)
         return insights
