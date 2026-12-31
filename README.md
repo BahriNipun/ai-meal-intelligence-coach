@@ -54,6 +54,22 @@ repeating the Compose startup command. The Docker Desktop default is
 `http://host.docker.internal:4000/v1`. A host gateway bound only to loopback may
 require a shared Docker network. Model alias variables are the same for both setups.
 
+### Test with Postman
+
+1. Start the Docker stack above. In Postman Desktop, import
+   [Meal API](postman/Meal-API.postman_collection.json).
+2. Run **Health (read only)**. Both requests should return 200. Readiness queries PostgreSQL.
+3. On a private test database, run **Journal (writes synthetic data)** in order.
+   Registration generates a new email each run. The next request lists profiles to
+   find the matching ID. The remaining requests save a meal, verify its history,
+   read food patterns and save and verify a linked glucose reading.
+   The records remain in the database. An `analysis_unavailable` meal is already saved.
+
+The collection variable `baseUrl` defaults to `http://127.0.0.1:7072` for Docker.
+For host Uvicorn use `http://127.0.0.1:7071`. Omit `/api` and the trailing slash.
+The dev AKS service is private. These local URLs reach your local stack.
+Only use an approved private connection for AKS testing. Keep this unauthenticated API private.
+
 ### Azure DevOps CI
 
 Select the GitHub repository `BahriNipun/ai-meal-intelligence-coach` and choose

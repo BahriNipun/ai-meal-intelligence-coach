@@ -1,0 +1,323 @@
+{
+  "info": {
+    "name": "Meal API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run Health first. Journal writes synthetic data and looks up profiles. Use a private test database. Set baseUrl without /api."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:7072",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health (read only)",
+      "item": [
+        {
+          "name": "Liveness",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health/live",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Liveness\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.status).to.equal(\"ok\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PostgreSQL readiness",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health/ready",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"PostgreSQL readiness\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.status).to.equal(\"ready\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Journal (writes synthetic data)",
+      "item": [
+        {
+          "name": "Register synthetic user",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demoEmail}}\",\n  \"displayName\": \"Postman Demo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const vars = pm.collectionVariables;",
+                  "vars.set(\"demoEmail\", \"postman-\" + pm.variables.replaceIn(\"{{$guid}}\") + \"@example.org\");",
+                  "[\"userId\", \"mealId\", \"readingId\"].forEach(key => vars.unset(key));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Register synthetic user\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.email).to.equal(vars.get(\"demoEmail\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Find registered user",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users?all=true",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Find registered user\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    const user = data.find(row => row.email === vars.get(\"demoEmail\"));",
+                  "    pm.expect(user, \"Registered profile\").to.exist;",
+                  "    vars.set(\"userId\", user.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save lunch",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/meals",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"mealText\": \"Rice and chickpeas\",\n  \"mealType\": \"lunch\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"mealId\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Save lunch\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.userId).to.equal(vars.get(\"userId\"));",
+                  "    pm.expect(data.status).to.be.oneOf([\"completed\", \"analysis_unavailable\", \"processing_incomplete\"]);",
+                  "    pm.expect(data.mealId).to.be.a(\"string\");",
+                  "    vars.set(\"mealId\", data.mealId);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify saved lunch",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/{{userId}}/meals?limit=20",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Verify saved lunch\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    const meal = data.meals.find(row => row.mealId === vars.get(\"mealId\"));",
+                  "    pm.expect(meal.meal).to.equal(\"Rice and chickpeas\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Food patterns",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/{{userId}}/food-patterns",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Food patterns\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.foods).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record synthetic glucose",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users/{{userId}}/glucose-readings",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mealId\": \"{{mealId}}\",\n  \"context\": \"post-meal\",\n  \"value\": 100,\n  \"unit\": \"mg/dL\",\n  \"recordedAt\": \"{{recordedAt}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"readingId\");",
+                  "pm.variables.set(\"recordedAt\", new Date(Date.now() - 60000).toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Record synthetic glucose\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.expect(data.mealId).to.equal(vars.get(\"mealId\"));",
+                  "    vars.set(\"readingId\", data.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify linked reading",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/users/{{userId}}/glucose-readings?mealId={{mealId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Verify linked reading\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    const reading = data.readings.find(row => row.id === vars.get(\"readingId\"));",
+                  "    pm.expect(reading.value).to.equal(100);",
+                  "    pm.expect(reading.mealId).to.equal(vars.get(\"mealId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
