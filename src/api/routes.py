@@ -10,7 +10,6 @@ from starlette.datastructures import UploadFile as FormFile
 
 from ai import gateway
 from api import schemas
-from database.errors import StorageError
 from database.postgres import GlucoseRepository, AnalysisRepository, MealRepository, UserRepository
 from helpers.photo import MAX_BYTES, prepare_photo
 from models.glucose import Reading
@@ -49,7 +48,7 @@ def create_user(payload: User):
              responses=errors(404))
 def log_meal(payload: MealLog):
     """Save once. All three statuses represent a persisted meal. Check history before retrying."""
-    return journal.process_meal(meals, analyses, gateway.analyze_meal, StorageError, payload)
+    return journal.process_meal(meals, analyses, gateway.analyze_meal, payload)
 
 
 @router.get("/users/{userId}/meals", response_model=schemas.History, response_model_exclude_unset=True)

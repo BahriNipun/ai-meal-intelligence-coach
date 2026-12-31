@@ -16,7 +16,6 @@ def query(sql, **params):
         with engine.begin() as conn:
             return conn.execute(text(sql), params).scalars().all()
     except SQLAlchemyError as exc:
-        # Preserve the service layer's existing error contract during cutover.
         state = getattr(getattr(exc, "orig", None), "sqlstate", None)
         unavailable = (
             isinstance(exc, PoolTimeout)
@@ -107,7 +106,7 @@ class MealRepository(FoodPatterns):
                      uid=user_id, keys=keys)
         return {row["id"]: row for row in rows}
 
-    def _record_estimate(self, user_id, key, name, score, previous):
+    def _record_estimate(self, user_id, key, name, score):
         query("""INSERT INTO food_patterns AS f(id,user_id,food_name,count,total_score,avg_score)
                  VALUES (:key,:uid,:name,1,:score,:score)
                  ON CONFLICT (id) DO UPDATE SET count=f.count+1,

@@ -1,25 +1,16 @@
 import json
-import os
-import unittest
 from unittest.mock import patch
 
-import azure.functions as func
-from database.database_client import DatabaseClient
+from tests.api_support import ApiTest
 
 
-class SuggestionTests(unittest.TestCase):
+class SuggestionTests(ApiTest):
     uid = "550e8400-e29b-41d4-a716-446655440000"
 
     def setUp(self):
-        self.enterContext(patch.object(DatabaseClient, "get_client"))
-        self.enterContext(patch.dict(os.environ, AZURE_OPENAI_API_KEY="test",
-            AZURE_OPENAI_API_VERSION="test", AZURE_OPENAI_ENDPOINT="https://example.com",
-            AZURE_OPENAI_DEPLOYMENT="test"))
-        self.enterContext(patch("openai.AzureOpenAI"))
-        from routes.log_meal import meal_suggestions
-        self.route = meal_suggestions
-        self.repo = self.enterContext(patch("services.meal_service.meal_repo"))
-        client = self.enterContext(patch("ai.azureopenai_client.client"))
+        super().setUp()
+        self.repo = self.enterContext(patch("api.routes.meals"))
+        client = self.enterContext(patch("ai.gateway.gateway_client")).return_value
         self.create = client.with_options.return_value.chat.completions.create
         self.choice = self.create.return_value.choices[0]
         self.choice.finish_reason = "stop"
@@ -29,8 +20,7 @@ class SuggestionTests(unittest.TestCase):
         self.repo.get_food_patterns.return_value = []
 
     def ask(self, text="suggest me low carb lunch rich in protien"):
-        return self.route(func.HttpRequest(method="POST", url="/api/test",
-            route_params={"userId": self.uid}, body=json.dumps({"request": text}).encode()))
+        return self.api.post(f"/api/users/{self.uid}/meal-suggestions", json={"request": text})
 
     def test_scoped_context(self):
         self.repo.get_history.return_value = [dict(meal_text="Tofu soup", meal_type="lunch", id="private")]
@@ -48,7 +38,7 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(data["frequentFoods"], [{"name": "tofu", "mealCount": 4}])
 
     def test_empty_history(self):
-        body = json.loads(self.ask().get_body())
+        body = json.loads(self.ask().content)
         self.assertEqual(body["mealCount"], 0)
         self.assertEqual(body["suggestion"]["mealType"], "Lunch")
 
@@ -67,7 +57,7 @@ class SuggestionTests(unittest.TestCase):
             self.choice.message.content = json.dumps(dict(
                 mealType=" lunch ", meal=meal, ingredients=["150 g tofu", "greens"],
                 preparation=["Cut tofu.", "Toss."], reason="Uses tofu.", calories=200))
-            result = json.loads(self.ask().get_body())["suggestion"]
+            result = json.loads(self.ask().content)["suggestion"]
             self.assertEqual(result["mealType"], "Lunch")
             self.assertIn("150 g tofu", result["meal"])
             self.assertEqual(result["preparation"], "Cut tofu. Toss.")

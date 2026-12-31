@@ -6,7 +6,3 @@ class StorageError(Exception):
 
 class EmailAlreadyRegistered(Exception):
     pass
-
-
-class FoodPatternConflict(Exception):
-    pass

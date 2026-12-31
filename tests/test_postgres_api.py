@@ -1,43 +1,20 @@
-"""Run separately from the Functions suite against disposable PostgreSQL."""
+"""Exercise the API against disposable PostgreSQL and a simulated gateway."""
 import io
 import json
-import os
-import httpx
-from PIL import Image
-import sys
-import tempfile
-import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-import psycopg
-from fastapi.testclient import TestClient
-import pgserver
+import httpx
+from PIL import Image
 from sqlalchemy.exc import OperationalError
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from tests.api_support import DatabaseTest
+from ai import gateway
 
 
-class PostgresApiTest(unittest.TestCase):
+class PostgresApiTest(DatabaseTest):
     def test_journal(self):
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        server = pgserver.get_server(Path(directory) / "data")
-        self.addCleanup(server.cleanup)
-        url = server.get_uri().replace("postgresql://", "postgresql+psycopg://")
-        self.enterContext(patch.dict(os.environ, DATABASE_URL=url,
-                                    AI_GATEWAY_API_KEY="test-key",
-                                    AI_GATEWAY_BASE_URL="http://gateway.invalid/v1",
-                                    AI_MEAL_ANALYSIS_MODEL="azure-chat",
-                                    AI_MEAL_SUGGESTION_MODEL="qwen",
-                                    AI_PHOTO_MODEL="vision"))
-        schema = Path(__file__).resolve().parents[1] / "database/meal-coach.sql"
-        with psycopg.connect(server.get_uri()) as connection:
-            connection.execute(schema.read_text(encoding="utf-8"))
-        from main import app
-        from ai import gateway
-        from database.postgres import engine
-        self.addCleanup(engine.dispose)
-        api = self.enterContext(TestClient(app))
+        api = self.api
+        engine = self.engine
         self.assertEqual(api.get("/health/ready").status_code, 200)
         paths = api.get("/openapi.json").json()["paths"]
         operations = [op for path, methods in paths.items() if path.startswith("/api/")
@@ -118,7 +95,3 @@ class PostgresApiTest(unittest.TestCase):
         self.assertEqual(api.get(readings).json()["readings"][0]["value"], 100)
         self.assertEqual(api.post(profile + "/meal-suggestions", json={}).status_code, 400)
         self.assertEqual(api.post("/api/analyze_photo", files={"file": b""}).status_code, 400)
-
-
-if __name__ == "__main__":
-    unittest.main()

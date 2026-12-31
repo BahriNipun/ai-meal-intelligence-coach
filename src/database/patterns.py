@@ -54,6 +54,6 @@ class FoodPatterns:
         rows = self._food_rows(user_id, list(foods) + legacy)
         for key, food in foods.items():
             score = impact_to_score(food)
-            self._record_estimate(user_id, key, food["name"], score, rows.get(key))
+            self._record_estimate(user_id, key, food["name"], score)
         return self._combined_patterns(user_id, rows.values())
 

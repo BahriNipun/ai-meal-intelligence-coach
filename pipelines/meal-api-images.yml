@@ -36,19 +36,11 @@ stages:
           - bash: |
               set -euo pipefail
               docker compose config --quiet
-              python -m venv "$AGENT_TEMPDIRECTORY/legacy"
-              py="$AGENT_TEMPDIRECTORY/legacy/bin/python"
-              "$py" -m pip install -q -r src/requirements.txt
-              cd src
-              "$py" -m unittest discover -s tests -v
-            displayName: Check Compose and legacy Functions regressions
-          - bash: |
-              set -euo pipefail
               python -m venv "$AGENT_TEMPDIRECTORY/api"
               py="$AGENT_TEMPDIRECTORY/api/bin/python"
               "$py" -m pip install -q -r requirements-api.txt pgserver==0.1.4
               "$py" -m pip check
-              "$py" tests/test_postgres_api.py -v
+              "$py" -m unittest discover -s tests -t . -v
             displayName: Test FastAPI with disposable PostgreSQL and simulated gateway
 
   - stage: Build

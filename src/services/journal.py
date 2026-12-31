@@ -4,7 +4,7 @@ import logging
 
 import httpx
 from openai import OpenAIError
-from database.errors import FoodPatternConflict
+from database.errors import StorageError
 
 from models.payload import impact_label
 from helpers.utils import STORED_SCORES, impact_to_score
@@ -84,7 +84,7 @@ def get_meal_history(meal_repo, user_id, limit, offset):
     }
 
 
-def process_meal(meal_repo, analysis_repo, analyze_meal, storage_error, request_payload):
+def process_meal(meal_repo, analysis_repo, analyze_meal, request_payload):
     user_id = str(request_payload.userId)
     text = request_payload.mealText
     meal_type = request_payload.mealType
@@ -139,7 +139,7 @@ def process_meal(meal_repo, analysis_repo, analyze_meal, storage_error, request_
             "foods": analysis.get("foods", []), "coaching": result["coaching"],
             "patterns": result["patterns"], "insights": result["insights"],
         })
-    except (storage_error, httpx.TransportError, FoodPatternConflict) as exc:
+    except StorageError as exc:
         logging.error("Meal %s failed at %s (%s, code=%s)", meal_id, stage,
                       type(exc).__name__, getattr(exc, "code", None))
         return {**result, "status": "processing_incomplete", "issue": stage}

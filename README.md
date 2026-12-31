@@ -1,14 +1,13 @@
 # Meal Coach API
 
-This Python API powers the [Meal Coach React frontend](https://github.com/cloud-demo-projects/demo-agentic-ai-frontend#readme). The FastAPI host stores journals in PostgreSQL and sends AI requests through Enterprise AI Gateway. The legacy Azure Functions host uses Supabase and Azure OpenAI.
+This Python API powers the [Meal Coach React frontend](https://github.com/cloud-demo-projects/demo-agentic-ai-frontend#readme). The FastAPI host stores journals in PostgreSQL and sends AI requests through Enterprise AI Gateway.
 
-**[FastAPI setup](#local-fastapi-and-postgresql-preview) · [Legacy Functions](#legacy-functions-setup) · [API reference](#api-reference) · [Technical design](#technical-design) · [Tests](#tests) · [Roadmap](#roadmap)**
+**[FastAPI setup](#local-fastapi-and-postgresql-preview) · [API reference](#api-reference) · [Technical design](#technical-design) · [Tests](#tests) · [Roadmap](#roadmap)**
 
-> **Development demo** — Use an isolated database and synthetic data only. The profile picker allows access to other profiles. The legacy Supabase SQL disables row-level security on several tables. Function keys do not establish profile ownership. Keep this environment private.
+> **Development demo** — Use an isolated database and synthetic data only. The profile picker allows access to other profiles. Keep this environment private.
 
 ## Local FastAPI and PostgreSQL preview
 
-FastAPI runs alongside the Azure Functions and Supabase setup described below.
 Start Docker Desktop with Linux containers and run these commands from the repository root.
 The preview has **no authentication**. Keep it on loopback with synthetic profiles only.
 
@@ -64,7 +63,7 @@ without Azure credentials or a live gateway. The pipeline uses Ubuntu 24.04 host
 
 | Stage | Check |
 | --- | --- |
-| Validate | Validate Compose and run the Functions and FastAPI suites in separate Python 3.11 environments. |
+| Validate | Validate Compose and run the FastAPI tests with disposable PostgreSQL and a simulated gateway on Python 3.11. |
 | Build | Build the API once and export its Docker image ID and archive as the `candidate` artifact. |
 | Verify | Scan the archive with Trivy. High or Critical findings fail the job. Boot the exact image with a new PostgreSQL volume, check schema setup, check readiness and verify offline meal persistence. Record SHA-256 checksums. |
 | Publish | After verification, successful non-PR runs on `main` automatically push the verified image to dev ACR. The job checks the archive again and publishes `dev-image-digests/images.env`. |
@@ -104,7 +103,6 @@ Stop the API with Ctrl+C and run `docker compose stop postgres` to retain the lo
 ### Enterprise AI Gateway
 
 Without a virtual key, meals save with `analysis_unavailable` and AI-only operations return 503.
-The FastAPI host ignores Functions settings and direct Azure credentials.
 For the host Python setup, start the gateway separately and set these variables in the Uvicorn shell **before startup**.
 Use a gateway virtual key authorized for your selected aliases. Keep the master key out of the API.
 The example uses PowerShell 7 and shows the default URL and model aliases.
@@ -126,14 +124,6 @@ duration and correlation ID. The API returns `X-Correlation-ID` and passes it to
 gateway with `X-Application-Name: meal-intelligence-coach`. Use opaque IDs only.
 The readiness endpoint checks database access independently of AI availability.
 
-Run the PostgreSQL integration test separately. It starts a disposable local server,
-loads the local SQL schema and exercises the HTTP API with synthetic data and mocked AI.
-
-```powershell
-.\.venv\api\Scripts\python -m pip install pgserver==0.1.4
-.\.venv\api\Scripts\python tests/test_postgres_api.py
-```
-
 ## Features
 
 - **Meal analysis** — Estimate calories, protein, carbs, fat, fibre and relative glycemic impact for a meal and its named foods. Review coaching and earlier meals by profile.
@@ -144,68 +134,6 @@ loads the local SQL schema and exercises the HTTP API with synthetic data and mo
 - **Meal suggestions** — Combine a free-text request with up to 30 recent meals and 20 frequent foods. Return the dish, portions, preparation and rationale without saving a meal.
 
 AI scores and suggestions currently exclude measured glucose. The frontend displays linked readings separately.
-
-## Legacy Functions setup
-
-### 1. Prepare the development environment
-
-Use Python 3.11, Azure Functions Core Tools 4, a Supabase development project and an Azure OpenAI deployment that accepts chat completions with JSON output. Photo analysis also requires image input on that deployment. The example uses PowerShell and Azurite for local Functions storage.
-
-```powershell
-git clone https://github.com/cloud-demo-projects/demo-ai-meal-intelligence-coach.git
-Set-Location demo-ai-meal-intelligence-coach/src
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-```
-
-On macOS or Linux, use `python3.11 -m venv .venv` and `source .venv/bin/activate` instead. Run all remaining Python and Functions commands from **`src/`**, which contains [host.json](src/host.json) and [function_app.py](src/function_app.py).
-
-### 2. Initialize the database
-
-Open the SQL editor in a fresh Supabase development project. Review and run [src/database/suprabase.sql](src/database/suprabase.sql). The filename is spelled `suprabase.sql` in this repository. It creates the tables and indexes used by the API.
-
-The script is a development bootstrap. Review its final `disable row level security` statements before running it. Do not apply it to a shared or production database. Existing table definitions are left unchanged.
-
-### 3. Configure local settings
-
-Create `src/local.settings.json` if it does not exist. Replace the placeholders with settings from your own projects. Keep the file out of Git and leave existing credentials intact when updating an installation.
-
-```json
-{
-  "IsEncrypted": false,
-  "Values": {
-    "FUNCTIONS_WORKER_RUNTIME": "python",
-    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "SUPABASE_URL": "https://YOUR_PROJECT.supabase.co",
-    "SUPABASE_KEY": "YOUR_SERVER_SIDE_SUPABASE_KEY",
-    "AZURE_OPENAI_ENDPOINT": "https://YOUR_RESOURCE.openai.azure.com/",
-    "AZURE_OPENAI_API_KEY": "YOUR_AZURE_OPENAI_KEY",
-    "AZURE_OPENAI_API_VERSION": "YOUR_SUPPORTED_API_VERSION",
-    "AZURE_OPENAI_DEPLOYMENT": "YOUR_DEPLOYMENT_NAME"
-  }
-}
-```
-
-Use the Azure deployment name configured on your resource. The database client and Azure client are initialized when Functions loads the application. Missing settings can prevent route discovery, even for requests that do not use AI.
-
-### 4. Start and verify the API
-
-With `UseDevelopmentStorage=true`, start Azurite in a separate terminal, for example with `npx --yes azurite --location .azurite` from a temporary directory. Alternatively, supply your own development storage connection string.
-
-Start the Functions host in the activated Python terminal.
-
-```powershell
-func start
-```
-
-In another terminal, confirm the profile endpoint returns HTTP 200 and a JSON array. An empty array is expected for a fresh database.
-
-```powershell
-(Invoke-WebRequest -Uri 'http://localhost:7071/api/users?limit=1').Content
-```
-
-Then [start the React frontend](https://github.com/cloud-demo-projects/demo-agentic-ai-frontend#run-locally) on port 3000. Its development proxy forwards `/api` to port 7071.
 
 ## API reference
 
@@ -289,17 +217,21 @@ A successful meal insert can outlive an AI or database failure. Inspect the resp
 | `analysis_unavailable` | The meal was saved, but AI analysis failed or could not be validated. |
 | `processing_incomplete` | The meal was saved and analysis was generated. Check `issue` for the failed follow-up step. |
 
-All three statuses represent a saved meal. Reposting can create duplicates. If the response was lost, check history first. For startup failures, confirm the working directory, active virtual environment, local settings and storage configuration. For AI failures, check the deployment name, API version and supported inputs.
+All three statuses represent a saved meal. Reposting can create duplicates. If the response was lost, check history first. For startup failures, check `DATABASE_URL` and database readiness. For AI failures, check the gateway URL, virtual key permissions, model aliases and supported inputs.
 
 ## Tests
 
-Run the legacy Functions suite from `src/` in the activated environment.
+From the repository root, use the Python 3.11 environment described above.
 
 ```powershell
-python -m unittest discover -s tests -v
+.\.venv\api\Scripts\python -m pip install -r requirements-api.txt pgserver==0.1.4
+.\.venv\api\Scripts\python -m unittest discover -s tests -t . -v
 ```
 
-The tests use mocked cloud clients. They cover profile handling, meal persistence, coaching, historical scores, photos, glucose validation and meal suggestions. The HTTP check and suggestion example above exercise live dependencies separately.
+The tests use disposable PostgreSQL instances and simulated gateway responses.
+They exercise all nine routes, including failure handling, concurrent food updates,
+photo processing, glucose validation and meal suggestions. No running stack or
+cloud credentials are required.
 
 ## Roadmap
 

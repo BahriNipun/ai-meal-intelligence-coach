@@ -5,9 +5,9 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 25_000_000
 
 
-def prepare_photo(raw, max_pixels=MAX_PIXELS):
+def prepare_photo(raw):
     with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as image:
-        if image.width * image.height > max_pixels:
+        if image.width * image.height > MAX_PIXELS:
             raise Image.DecompressionBombError()
         if getattr(image, "is_animated", False):
             raise ValueError("Animated image")

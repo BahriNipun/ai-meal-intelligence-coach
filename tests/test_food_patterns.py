@@ -1,9 +1,8 @@
 import json
-import unittest
-from unittest.mock import Mock, patch
-from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
 
-from database.meal_repository import MealRepository
+from tests.api_support import DatabaseTest
+from database.postgres import MealRepository, query
 from helpers.insight_engine import InsightEngine
 from helpers.utils import safe_parse_ai_output
 
@@ -16,14 +15,11 @@ def analyze(text, foods):
     }), text)
 
 
-class FoodPatternTests(unittest.TestCase):
+class FoodPatternTests(DatabaseTest):
     def setUp(self):
-        with patch("database.base_repository.DatabaseClient.get_client"):
-            self.repo = MealRepository()
-        self.user = str(uuid4())
-        self.table = self.repo.db.table.return_value
-        self.read = self.table.select.return_value.eq.return_value.in_.return_value.execute
-        self.read.return_value.data = []
+        super().setUp()
+        self.repo = MealRepository()
+        self.user = self.new_user()
         self.text = "2 cups of brown rice, chicken and brown rice"
         self.analysis = analyze(self.text, [
             {"name": "Brown  Rice", "glycemicImpact": "HIGH"},
@@ -39,29 +35,23 @@ class FoodPatternTests(unittest.TestCase):
     def record(self):
         return self.repo.update_food_patterns(self.user, self.text, self.analysis)
 
-    def test_dashboard_excludes_legacy_rows_across_pages(self):
+    def new_user(self):
+        return query("INSERT INTO users DEFAULT VALUES RETURNING CAST(id AS text)")[0]
+
+    def rows(self):
+        return self.repo.get_food_patterns(self.user)
+
+    def test_dashboard_excludes_legacy_rows(self):
         self.record()
-        food = self.table.insert.call_args.args[0]
-        self.table.reset_mock()
-        query = self.table.select.return_value.eq.return_value
-        after = query.gt.return_value
-        query.order.return_value.limit.return_value.execute.return_value.data = [
-            dict(food, id=str(uuid4()))]
-        after.order.return_value.limit.return_value.execute.side_effect = [
-            Mock(data=[food]), Mock(data=[])]
-        self.assertEqual(list(self.repo.get_food_patterns(self.user)), [food])
-        self.table.select.return_value.eq.assert_called_with("user_id", self.user)
-        query.gt.assert_called_with("id", food["id"])
-        self.table.insert.assert_not_called()
+        query("""INSERT INTO food_patterns(user_id, food_name, count, total_score)
+                 VALUES (:uid, 'legacy', 1, 4) RETURNING id""", uid=self.user)
+        self.assertEqual({r["food_name"] for r in self.rows()}, {"brown rice", "chicken"})
 
     def test_multiword_foods_have_independent_scores(self):
         self.assertEqual(self.record(), [])
-        rows = [c.args[0] for c in self.table.insert.call_args_list]
-        self.assertEqual([(r["food_name"], r["total_score"]) for r in rows],
-                         [("brown rice", 9), ("chicken", 2)])
+        rows = self.rows()
+        self.assertEqual({r["food_name"]: r["total_score"] for r in rows}, {"brown rice": 9, "chicken": 2})
         self.assertTrue(all(r["count"] == 1 for r in rows))
-        self.read.assert_called_once()
-        self.table.select.return_value.eq.assert_called_once_with("user_id", self.user)
 
     def test_no_whole_meal_fallback(self):
         for foods in (None, [], "bad", [{"name": "chicken"}],
@@ -69,33 +59,32 @@ class FoodPatternTests(unittest.TestCase):
             self.analysis = analyze(self.text, foods)
             self.assertEqual(self.analysis["glycemicImpact"], "high")
             self.assertEqual(self.record(), [])
-        self.repo.db.table.assert_not_called()
+        self.assertEqual(self.rows(), [])
 
     def test_repeat_uses_prior_estimates_and_isolates_users(self):
         self.analysis["foods"] = self.analysis["foods"][:1]
+        food = self.analysis["foods"][0]
+        food["glycemicImpact"] = "low"
         self.record()
-        row = self.table.insert.call_args.args[0]
-        self.read.return_value.data = [dict(row, count=2, total_score=4, avg_score=2)]
+        self.record()
+        food["glycemicImpact"] = "high"
         previous = self.record()
-        values = self.table.update.call_args.args[0]
+        values, = self.rows()
         self.assertEqual((values["count"], values["total_score"], values["avg_score"]), (3, 13, 4.33))
         insights = InsightEngine().generate_personalized_insights(
             self.user, self.text, {}, self.analysis, food_history=previous)
         self.assertIn("brown rice: average estimated impact 2.0/10 across 2 previous meals.", insights)
-        self.user = str(uuid4())
-        self.read.return_value.data = []
+        self.user = self.new_user()
+        self.assertEqual(self.rows(), [])
         self.record()
-        self.assertNotEqual(row["id"], self.table.insert.call_args.args[0]["id"])
+        self.assertNotEqual(values["id"], self.rows()[0]["id"])
 
-    def test_concurrent_update_reloads_count(self):
+    def test_concurrent_updates_keep_all_estimates(self):
         self.analysis["foods"] = self.analysis["foods"][:1]
-        self.record()
-        row = self.table.insert.call_args.args[0]
-        self.read.side_effect = [Mock(data=[row]), Mock(data=[dict(row, count=2, total_score=6)])]
-        save = self.table.update.return_value.eq.return_value.eq.return_value.eq.return_value.execute
-        save.side_effect = [Mock(data=[]), Mock(data=[row])]
-        self.record()
-        self.assertEqual(self.table.update.call_args.args[0]["count"], 3)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda _: self.record(), range(8)))
+        row, = self.rows()
+        self.assertEqual((row["count"], row["total_score"]), (8, 72))
 
     def test_merge_legacy_and_new_estimates_by_count(self):
         rows = [dict(id=self.repo._ingredient_id(self.user, "rice", version),

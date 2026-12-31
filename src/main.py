@@ -1,4 +1,4 @@
-"""Meal Coach ASGI entry point. Run separately from the legacy Functions host."""
+"""Meal Coach ASGI entry point."""
 import json
 import logging
 import re

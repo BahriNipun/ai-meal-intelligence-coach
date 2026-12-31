@@ -34,18 +34,6 @@ def extract_foods(meal_text, candidates):
     return list(foods.values())
 
 
-def validate_payload(req, model_class):
-    try:
-        request_body = req.get_json()
-        request_payload = model_class.model_validate(request_body)
-        return request_payload, None
-
-    except ValidationError as e:
-        return None, f"Invalid JSON payload: {str(e)}"
-    except ValueError:
-        return None, "Invalid JSON body"
-
-
 def extract_json(text: str) -> str:
     """
     Removes markdown wrappers and extracts JSON safely.

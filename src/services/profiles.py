@@ -3,7 +3,6 @@ def fetch_all_users(user_repo, limit=20, offset=0, *, include_all=False):
         return user_repo.fetch_user_page(limit=limit, offset=offset)
 
     users = []
-    # Supabase may cap a page below the requested size.
     while page := user_repo.fetch_user_page(limit=100, offset=len(users)):
         users.extend(page)
     return users
