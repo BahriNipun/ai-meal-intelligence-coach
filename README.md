@@ -67,8 +67,21 @@ require a shared Docker network. Model alias variables are the same for both set
 
 The collection variable `baseUrl` defaults to `http://127.0.0.1:7072` for Docker.
 For host Uvicorn use `http://127.0.0.1:7071`. Omit `/api` and the trailing slash.
-The dev AKS service is private. These local URLs reach your local stack.
-Only use an approved private connection for AKS testing. Keep this unauthenticated API private.
+
+#### Test the private dev AKS service
+
+After Flux applies the platform's Meal API port-forward binding, run these
+commands as the authorized developer. The first should return `yes`.
+
+```powershell
+kubectl --context aks-ai-labs-dev -n meal-api auth can-i create pods --subresource=portforward
+kubectl --context aks-ai-labs-dev -n meal-api port-forward --address 127.0.0.1 service/meal-api 17072:8080
+```
+
+Keep the terminal open. Set the collection's `baseUrl` to `http://127.0.0.1:17072`.
+Run **Health (read only)** first. **Journal** writes to shared dev PostgreSQL.
+Keep this unauthenticated API on loopback. Press Ctrl+C to close the tunnel
+and restore the local Docker URL before resuming local tests.
 
 ### Azure DevOps CI
 
