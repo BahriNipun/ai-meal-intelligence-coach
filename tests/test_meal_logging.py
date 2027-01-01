@@ -17,8 +17,9 @@ class MealLoggingTests(DatabaseTest):
         self.path = f"/api/users/{self.user}"
         self.payload = {"userId": self.user, "mealText": "private-meal", "mealType": "lunch"}
         client = self.enterContext(patch("ai.gateway.gateway_client")).return_value
-        self.create = client.chat.completions.create
-        self.reply = self.create.return_value
+        self.create = client.chat.completions.with_raw_response.create
+        self.create.return_value.status_code = 200
+        self.reply = self.create.return_value.parse.return_value
         self.reply.choices[0].finish_reason = "stop"
         self.reply.choices[0].message.content = json.dumps({
             "macros": {"protein": "1", "carbs": "2", "fat": "3"},

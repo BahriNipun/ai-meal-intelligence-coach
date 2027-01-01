@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Barrier
@@ -59,3 +60,40 @@ class GatewayIdentityTests(ApiTest):
                 with self.assertRaises(gateway.OpenAIError):
                     gateway.gateway_client()
             self.assertEqual(cred.return_value.get_token.call_count, 2)
+
+    def test_completion_diagnostics(self):
+        def respond(request):
+            if failure == "timeout":
+                raise httpx.ReadTimeout("private-data", request=request)
+            if failure == "http":
+                return httpx.Response(503, json={"error": {"message": "private-data"}})
+            suggestion = dict(mealType="Lunch", meal="Tofu", preparation="Cook", reason="Fits")
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": json.dumps(suggestion)}}]})
+
+        for failure, status in [("timeout", None), ("http", 503), ("success", 200)]:
+            with self.subTest(failure=failure), httpx.Client(transport=httpx.MockTransport(respond)) as client, patch.object(
+                    gateway, "transport", client), patch.object(gateway, "workload_credential") as cred, self.assertLogs(
+                    "uvicorn.error", level="INFO") as logs:
+                cred.return_value.get_token.return_value.token = "private-token"
+                response = self.ask({"X-Correlation-ID": "trace-1"})
+                self.assertEqual(response.status_code, status or 503)
+            events = [json.loads(r.getMessage()) for r in logs.records]
+            self.assertEqual(events[0]["event"], "gateway_token_acquisition")
+            self.assertEqual(events[1]["event"], "gateway_request" if status == 200 else "gateway_error")
+            self.assertEqual(events[1]["status"], status)
+            self.assertEqual(events[1]["model"], "qwen")
+            self.assertTrue(all(e["correlation_id"] == "trace-1" for e in events))
+            if failure == "timeout":
+                self.assertEqual(events[1]["cause_type"], "ReadTimeout")
+            for secret in ("private-token", "private-data", "lunch"):
+                self.assertNotIn(secret, str(logs.output))
+
+    def test_token_failure_is_sanitized(self):
+        with patch.object(gateway, "workload_credential") as cred, self.assertLogs("uvicorn.error") as logs:
+            cred.return_value.get_token.side_effect = RuntimeError("private-token")
+            self.assertEqual(self.ask({}).status_code, 503)
+        event = json.loads(logs.records[0].getMessage())
+        self.assertEqual(event["stage"], "token_acquisition")
+        self.assertEqual(event["error_type"], "RuntimeError")
+        self.assertNotIn("private-token", str(logs.output))
