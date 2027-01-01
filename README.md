@@ -83,6 +83,37 @@ Run **Health (read only)** first. **Journal** writes to shared dev PostgreSQL.
 Keep this unauthenticated API on loopback. Press Ctrl+C to close the tunnel
 and restore the local Docker URL before resuming local tests.
 
+#### Test a virtual key in Postman Desktop
+
+Import the updated collection. Retrieve the **customer** secret `litellm-meal-api-key`
+from the gateway Key Vault and save its raw value under that name in your local
+[Postman Vault](https://learning.postman.com/docs/use/postman-vault/manage-vault-secrets).
+Restrict it to the loopback host. Do not paste credentials into shared collection
+variables, URLs, request bodies or screenshots.
+
+1. With the dev tunnel open, set `baseUrl` to `http://127.0.0.1:17072`.
+2. Run **Register synthetic user** and **Find registered user** to set `userId`.
+3. On **Suggest lunch**, enable the disabled `X-AI-Gateway-Key` header and send
+   the request. Its value is `{{vault:litellm-meal-api-key}}` without a Bearer prefix.
+   Expect HTTP 200 and `suggestion.meal`. This operation does not insert a meal.
+4. Enable the same header on **Save lunch**. Check for `status: completed`
+   and an analysis object. Uncheck the headers for offline testing.
+   The collection skips **Suggest lunch** while its header is disabled.
+
+The header is optional on meal logging, suggestions and photo analysis. It authorizes
+the upstream AI call only. Profile access remains unauthenticated. The server sends
+the key as a bearer token exclusively to its configured gateway. Omission uses
+`AI_GATEWAY_API_KEY` if configured. A rejected header never retries with that key.
+The dev overlay selects Qwen for both text operations and disables photo forwarding
+with an empty `AI_PHOTO_MODEL`. Photos need a separately authorized vision model.
+
+| Result | Meaning |
+| --- | --- |
+| 400 with a header error | Remove a duplicate, blank, unresolved or Bearer-prefixed header before retrying. |
+| 200 with `analysis_unavailable` | Meal saved. Check history before retrying. `ai_auth` indicates rejected credentials or model access, `ai_rate_limit` indicates throttling. |
+| 403 or 429 on an AI-only operation | Check key and model access or wait for rate limits to reset. |
+| 503 on an AI-only operation | Check for missing credentials, a disabled model or an unavailable gateway. |
+
 ### Azure DevOps CI
 
 Select the GitHub repository `BahriNipun/ai-meal-intelligence-coach` and choose

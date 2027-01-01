@@ -49,6 +49,11 @@ class PhotoTests(ApiTest):
                     self.assertEqual(image.size, (30,50))
         self.assertEqual(self.create.call_count, 3)
 
+    def test_no_vision_model_prevents_forwarding(self):
+        with patch("ai.gateway.settings", photo_model=""):
+            self.assertEqual(self.upload(picture()).status_code, 503)
+        self.create.assert_not_called()
+
     def test_invalid_images_stop_before_ai(self):
         self.assertEqual(self.upload(b"fake").status_code, 415)
         self.assertEqual(self.upload(b"").status_code, 400)

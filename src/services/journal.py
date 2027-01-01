@@ -105,10 +105,10 @@ def process_meal(meal_repo, analysis_repo, analyze_meal, request_payload):
         analysis = analyze_meal(request_payload)
     except (OpenAIError, httpx.TransportError) as exc:
         status = getattr(exc, "status_code", None)
-        logging.warning("AI request failed for meal %s (%s, HTTP %s, code=%s)",
-                        meal_id, type(exc).__name__, status, getattr(exc, "code", None))
-        return {**result, "status": "analysis_unavailable",
-                "issue": "ai_rate_limit" if status == 429 else "ai_request"}
+        # Upstream error bodies and codes can contain credential fragments.
+        logging.warning("AI request failed for meal %s (%s, HTTP %s)", meal_id, type(exc).__name__, status)
+        issue = {401: "ai_auth", 403: "ai_auth", 429: "ai_rate_limit"}.get(status, "ai_request")
+        return {**result, "status": "analysis_unavailable", "issue": issue}
 
     if not analysis or "error" in analysis:
         logging.warning("Meal %s saved without valid analysis (%s)", meal_id,

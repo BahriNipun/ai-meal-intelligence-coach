@@ -2,6 +2,7 @@
 import io
 import json
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from PIL import Image
@@ -12,6 +13,28 @@ from ai import gateway
 
 
 class PostgresApiTest(DatabaseTest):
+    def test_rejected_header_saves_once_without_exposing_the_key(self):
+        email = str(uuid4()) + "@example.org"
+        self.api.post("/api/users", json={"email": email, "displayName": "Synthetic"})
+        user = next(r for r in self.api.get("/api/users?all=true").json() if r["email"] == email)
+        key = "sk-private-rejected"
+        attempts = []
+
+        def reject(request):
+            attempts.append(request.headers["Authorization"])
+            return httpx.Response(401, json={"error": {"message": key, "code": key}})
+
+        with httpx.Client(transport=httpx.MockTransport(reject)) as client, patch.object(
+                gateway, "transport", client), self.assertLogs(level="WARNING") as logs:
+            response = self.api.post("/api/meals", headers={"X-AI-Gateway-Key": key},
+                                     json={"userId": user["id"], "mealText": "beans", "mealType": "lunch"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["issue"], "ai_auth")
+        self.assertEqual(attempts, ["Bearer " + key])
+        history = self.api.get("/api/users/" + user["id"] + "/meals")
+        self.assertEqual([m["mealId"] for m in history.json()["meals"]], [response.json()["mealId"]])
+        self.assertNotIn(key, response.text + history.text + str(logs.output))
+
     def test_journal(self):
         api = self.api
         engine = self.engine
@@ -34,7 +57,7 @@ class PostgresApiTest(DatabaseTest):
         uid = api.get("/api/users").json()[0]["id"]
         profile = "/api/users/" + uid
         meal = {"userId": uid, "mealText": "rice", "mealType": "lunch"}
-        with patch.object(gateway, "gateway", None):
+        with patch.object(gateway, "settings", gateway_key=""):
             self.assertEqual(api.post("/api/meals", json=meal).json()["status"], "analysis_unavailable")
         analysis = {"macros": {"protein": "1", "carbs": "2", "fat": "3"},
                     "glycemicImpact": "low", "predictedSpike": "low", "suggestions": [],
@@ -56,9 +79,8 @@ class PostgresApiTest(DatabaseTest):
                              "message": {"role": "assistant", "content": json.dumps(output)}}]})
 
         transport = self.enterContext(httpx.Client(transport=httpx.MockTransport(respond)))
-        mock_gateway = gateway.gateway.with_options(http_client=transport)
-        headers = {"X-Correlation-ID": "demo-123"}
-        with patch.object(gateway, "gateway", mock_gateway):
+        headers = {"X-Correlation-ID": "demo-123", "X-AI-Gateway-Key": "sk-postman"}
+        with patch.object(gateway, "transport", transport):
             for _ in range(2):
                 response = api.post("/api/meals", json=meal, headers=headers)
                 self.assertEqual(response.headers["X-Correlation-ID"], "demo-123")
@@ -73,7 +95,9 @@ class PostgresApiTest(DatabaseTest):
         self.assertEqual([body["model"] for _, body in received], ["azure-chat", "azure-chat", "qwen", "vision"])
         for request, body in received:
             self.assertEqual(str(request.url), "http://gateway.invalid/v1/chat/completions")
-            self.assertEqual(request.headers["Authorization"], "Bearer test-key")
+            self.assertEqual(request.headers["Authorization"], "Bearer sk-postman")
+            self.assertNotIn("X-AI-Gateway-Key", request.headers)
+            self.assertNotIn("sk-postman", str(body))
             self.assertEqual(request.headers["X-Application-Name"], "meal-intelligence-coach")
             self.assertEqual(request.headers["X-Correlation-ID"], "demo-123")
             self.assertEqual(body["response_format"], {"type": "json_object"})

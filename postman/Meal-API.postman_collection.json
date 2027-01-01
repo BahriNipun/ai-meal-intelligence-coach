@@ -152,6 +152,12 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "X-AI-Gateway-Key",
+                "value": "{{vault:litellm-meal-api-key}}",
+                "disabled": true,
+                "description": "Enable for AI with your raw Meal API virtual key stored in Postman Vault."
               }
             ],
             "body": {
@@ -187,11 +193,22 @@
                   "    pm.expect(data.status).to.be.oneOf([\"completed\", \"analysis_unavailable\", \"processing_incomplete\"]);",
                   "    pm.expect(data.mealId).to.be.a(\"string\");",
                   "    vars.set(\"mealId\", data.mealId);",
-                  "});"
+                  "});",
+                  "const useGateway = pm.request.headers.all().some(h => h.key.toLowerCase() === \"x-ai-gateway-key\" && !h.disabled);",
+                  "if (useGateway) {",
+                  "    pm.test(\"Gateway completed meal analysis\", function () {",
+                  "        const data = pm.response.json();",
+                  "        pm.expect(data.status, data.issue).to.equal(\"completed\");",
+                  "        pm.expect(data.analysis).to.be.an(\"object\");",
+                  "    });",
+                  "}"
                 ]
               }
             }
-          ]
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
         },
         {
           "name": "Verify saved lunch",
@@ -311,6 +328,63 @@
                   "    const reading = data.readings.find(row => row.id === vars.get(\"readingId\"));",
                   "    pm.expect(reading.value).to.equal(100);",
                   "    pm.expect(reading.mealId).to.equal(vars.get(\"mealId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Suggest lunch (enable gateway header)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/users/{{userId}}/meal-suggestions",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-AI-Gateway-Key",
+                "value": "{{vault:litellm-meal-api-key}}",
+                "disabled": true,
+                "description": "Enable for AI with your raw Meal API virtual key stored in Postman Vault."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"request\": \"Suggest a simple vegetarian lunch\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const useGateway = pm.request.headers.all().some(h => h.key.toLowerCase() === \"x-ai-gateway-key\" && !h.disabled);",
+                  "if (!useGateway) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Gateway suggested a meal\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.userId).to.equal(pm.collectionVariables.get(\"userId\"));",
+                  "    pm.expect(data.suggestion.meal).to.be.a(\"string\").and.not.empty;",
                   "});"
                 ]
               }
