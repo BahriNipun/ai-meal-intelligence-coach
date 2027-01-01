@@ -3,6 +3,7 @@
 !src/main.py
 !src/api/*.py
 !src/ai/completions.py
+!src/ai/diagnostics.py
 !src/ai/gateway.py
 !src/ai/meal_prompt.py
 !src/database/errors.py
