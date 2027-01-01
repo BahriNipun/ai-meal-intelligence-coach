@@ -11,8 +11,9 @@ class SuggestionTests(ApiTest):
         super().setUp()
         self.repo = self.enterContext(patch("api.routes.meals"))
         client = self.enterContext(patch("ai.gateway.gateway_client")).return_value
-        self.create = client.with_options.return_value.chat.completions.create
-        self.choice = self.create.return_value.choices[0]
+        self.create = client.with_options.return_value.chat.completions.with_raw_response.create
+        self.create.return_value.status_code = 200
+        self.choice = self.create.return_value.parse.return_value.choices[0]
         self.choice.finish_reason = "stop"
         self.choice.message.content = json.dumps(dict(mealType="Lunch", meal="Tofu salad",
             preparation="Toss together.", reason="Fits your request."))
@@ -67,7 +68,7 @@ class SuggestionTests(ApiTest):
         from unittest.mock import Mock
         invalid = Mock(finish_reason="stop")
         invalid.message.content = "invalid"
-        self.create.side_effect = [Mock(choices=[invalid]), Mock(choices=[self.choice])]
+        self.create.return_value.parse.side_effect = [Mock(choices=[invalid]), Mock(choices=[self.choice])]
         self.assertEqual(self.ask().status_code, 200)
         self.assertEqual(self.create.call_count, 2)
 

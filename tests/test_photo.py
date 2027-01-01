@@ -20,8 +20,9 @@ class PhotoTests(ApiTest):
     def setUp(self):
         super().setUp()
         client = self.enterContext(patch("ai.gateway.gateway_client")).return_value
-        self.create = client.with_options.return_value.chat.completions.create
-        self.choice = self.create.return_value.choices[0]
+        self.create = client.with_options.return_value.chat.completions.with_raw_response.create
+        self.create.return_value.status_code = 200
+        self.choice = self.create.return_value.parse.return_value.choices[0]
         self.choice.finish_reason = "stop"
         self.choice.message.content = json.dumps({
             "mealText": "Brown rice with peas",

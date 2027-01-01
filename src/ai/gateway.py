@@ -1,3 +1,4 @@
+from time import perf_counter
 from functools import lru_cache
 import os
 import ssl
@@ -7,6 +8,7 @@ import httpx
 from openai import OpenAI, OpenAIError
 
 from ai import completions
+from ai.diagnostics import log_gateway
 from api.config import settings, correlation_id
 
 # Pool connections across requests. Credentials belong to each SDK client.
@@ -21,22 +23,26 @@ def workload_credential():
 
 
 def workload_token():
+    start = perf_counter()
+    stage = "configuration"
     try:
         audience = UUID(settings.gateway_audience)
         url = httpx.URL(settings.gateway_url)
         if url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment:
             raise ValueError()
-        return workload_credential().get_token(f"api://{audience}/.default").token
-    except Exception:
+        stage = "token_acquisition"
+        token = workload_credential().get_token(f"api://{audience}/.default").token
+        if not token:
+            raise ValueError()
+    except Exception as exc:
+        log_gateway("gateway_error", start, stage, error=exc)
         raise OpenAIError("Gateway workload identity unavailable") from None
+    log_gateway("gateway_token_acquisition", start, stage)
+    return token
 
 
 def gateway_client():
-    if not settings.gateway_audience:
-        raise OpenAIError("AI gateway is not configured")
     token = workload_token()
-    if not token:
-        raise OpenAIError("Empty workload token")
     return OpenAI(
         api_key=token, base_url=settings.gateway_url, http_client=transport,
         max_retries=0, timeout=60,

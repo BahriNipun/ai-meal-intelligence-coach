@@ -3,12 +3,13 @@ import logging
 from pydantic import ValidationError
 from models.payload import MealSuggestion
 import json
+from ai.diagnostics import create_completion
 from ai.meal_prompt import PHOTO_PROMPT, meal_prompt
 from helpers.utils import extract_json, safe_parse_ai_output
 
 
 def analyze_meal(client, model, request_payload):
-    response = client.chat.completions.create(
+    response = create_completion(client.chat.completions,
         model=model,
         messages=[
             {"role": "system", "content": "You are a clinical-grade metabolic health assistant."},
@@ -31,7 +32,7 @@ def analyze_meal(client, model, request_payload):
 def analyze_photo(client, model, image: bytes):
     """Return a reviewable estimate without inserting a meal or changing scores."""
     data = base64.b64encode(image).decode("ascii")
-    response = client.with_options(timeout=60, max_retries=0).chat.completions.create(
+    response = create_completion(client.with_options(timeout=60, max_retries=0).chat.completions,
         model=model,
         messages=[
             {"role": "system", "content": PHOTO_PROMPT},
@@ -114,7 +115,7 @@ def suggest_meal(client, model, request, meals, foods):
     # Keep both attempts within the frontend's 90-second request timeout.
     completions = client.with_options(timeout=35, max_retries=0).chat.completions
     for attempt in range(2):
-        response = completions.create(
+        response = create_completion(completions,
             model=model,
             messages=messages,
             response_format={"type": "json_object"},
