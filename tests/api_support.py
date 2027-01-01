@@ -11,7 +11,8 @@ import psycopg
 from sqlalchemy import create_engine
 
 with patch.dict(os.environ, DATABASE_URL="postgresql+psycopg://localhost:1/test",
-                AI_GATEWAY_API_KEY="test-key", AI_GATEWAY_BASE_URL="http://gateway.invalid/v1",
+                AI_GATEWAY_AUDIENCE="12345678-1111-2222-3333-123456789abc",
+                AI_GATEWAY_CA_FILE="", AI_GATEWAY_BASE_URL="https://gateway.invalid/v1",
                 AI_MEAL_ANALYSIS_MODEL="azure-chat", AI_MEAL_SUGGESTION_MODEL="qwen",
                 AI_PHOTO_MODEL="vision"):
     from main import app

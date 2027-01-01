@@ -5,7 +5,6 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $project = "mealci-$([guid]::NewGuid().ToString('N'))"
 $env:MEAL_API_IMAGE = "meal-coach-api:$project"
-$env:MEAL_GATEWAY_KEY = ''
 $env:MEAL_API_PORT = '0'
 $env:MEAL_DB_PORT = '0'
 

@@ -48,11 +48,7 @@ Pass `-BaseUrl http://127.0.0.1:7071` to the smoke test in that case.
 Use `docker compose stop api` to stop only the containerized API. Leave PostgreSQL
 running while the host API needs it.
 
-Compose defaults to offline mode. For later gateway testing, set `MEAL_GATEWAY_URL` to
-a URL reachable **from the container** and `MEAL_GATEWAY_KEY` to a virtual key before
-repeating the Compose startup command. The Docker Desktop default is
-`http://host.docker.internal:4000/v1`. A host gateway bound only to loopback may
-require a shared Docker network. Model alias variables are the same for both setups.
+Compose runs offline. Journal writes, history and glucose tracking use PostgreSQL.
 
 ### Test with Postman
 
@@ -83,35 +79,19 @@ Run **Health (read only)** first. **Journal** writes to shared dev PostgreSQL.
 Keep this unauthenticated API on loopback. Press Ctrl+C to close the tunnel
 and restore the local Docker URL before resuming local tests.
 
-#### Test a virtual key in Postman Desktop
+#### Test AI in Postman Desktop
 
-Import the updated collection. Retrieve the **customer** secret `litellm-meal-api-key`
-from the gateway Key Vault and save its raw value under that name in your local
-[Postman Vault](https://learning.postman.com/docs/use/postman-vault/manage-vault-secrets).
-Restrict it to the loopback host. Do not paste credentials into shared collection
-variables, URLs, request bodies or screenshots.
+After running Journal, run **AI (requires workload identity)** against the
+configured dev API. **Suggest lunch** uses the registered profile. The API
+authenticates to the gateway automatically. Skip this folder for offline tests.
 
-1. With the dev tunnel open, set `baseUrl` to `http://127.0.0.1:17072`.
-2. Run **Register synthetic user** and **Find registered user** to set `userId`.
-3. On **Suggest lunch**, enable the disabled `X-AI-Gateway-Key` header and send
-   the request. Its value is `{{vault:litellm-meal-api-key}}` without a Bearer prefix.
-   Expect HTTP 200 and `suggestion.meal`. This operation does not insert a meal.
-4. Enable the same header on **Save lunch**. Check for `status: completed`
-   and an analysis object. Uncheck the headers for offline testing.
-   The collection skips **Suggest lunch** while its header is disabled.
-
-The header is optional on meal logging, suggestions and photo analysis. It authorizes
-the upstream AI call only. Profile access remains unauthenticated. The server sends
-the key as a bearer token exclusively to its configured gateway. Omission uses
-`AI_GATEWAY_API_KEY` if configured. A rejected header never retries with that key.
 The dev overlay selects Qwen for both text operations and disables photo forwarding
 with an empty `AI_PHOTO_MODEL`. Photos need a separately authorized vision model.
 
 | Result | Meaning |
 | --- | --- |
-| 400 with a header error | Remove a duplicate, blank, unresolved or Bearer-prefixed header before retrying. |
 | 200 with `analysis_unavailable` | Meal saved. Check history before retrying. `ai_auth` indicates rejected credentials or model access, `ai_rate_limit` indicates throttling. |
-| 403 or 429 on an AI-only operation | Check key and model access or wait for rate limits to reset. |
+| 403 or 429 on an AI-only operation | Check customer and model access or wait for rate limits to reset. |
 | 503 on an AI-only operation | Check for missing credentials, a disabled model or an unavailable gateway. |
 
 ### Azure DevOps CI
@@ -177,18 +157,11 @@ Stop the API with Ctrl+C and run `docker compose stop postgres` to retain the lo
 
 ### Enterprise AI Gateway
 
-Without a virtual key, meals save with `analysis_unavailable` and AI-only operations return 503.
-For the host Python setup, start the gateway separately and set these variables in the Uvicorn shell **before startup**.
-Use a gateway virtual key authorized for your selected aliases. Keep the master key out of the API.
-The example uses PowerShell 7 and shows the default URL and model aliases.
-
-```powershell
-$env:AI_GATEWAY_BASE_URL = "http://127.0.0.1:4000/v1"
-$env:AI_GATEWAY_API_KEY = Read-Host "Meal API virtual key" -MaskInput
-$env:AI_MEAL_ANALYSIS_MODEL = "azure-chat"
-$env:AI_MEAL_SUGGESTION_MODEL = "qwen"
-$env:AI_PHOTO_MODEL = "azure-chat"
-```
+Meal API uses WorkloadIdentityCredential with the scope
+`api://<audience>/.default`. Configure `AI_GATEWAY_AUDIENCE` with the gateway
+application client ID, `AI_GATEWAY_BASE_URL` with the HTTPS endpoint and
+`AI_GATEWAY_CA_FILE` with the mounted dev trust certificate. Without an
+audience, meals still save and AI-only operations return 503.
 
 The gateway needs a reachable inference service for `qwen` and an Azure deployment for
 `azure-chat`. Photos require a vision-capable deployment. The API requests non-streamed JSON
@@ -292,7 +265,7 @@ A successful meal insert can outlive an AI or database failure. Inspect the resp
 | `analysis_unavailable` | The meal was saved, but AI analysis failed or could not be validated. |
 | `processing_incomplete` | The meal was saved and analysis was generated. Check `issue` for the failed follow-up step. |
 
-All three statuses represent a saved meal. Reposting can create duplicates. If the response was lost, check history first. For startup failures, check `DATABASE_URL` and database readiness. For AI failures, check the gateway URL, virtual key permissions, model aliases and supported inputs.
+All three statuses represent a saved meal. Reposting can create duplicates. If the response was lost, check history first. For startup failures, check `DATABASE_URL` and database readiness. For AI failures, check the gateway URL, workload identity permissions, model aliases and supported inputs.
 
 ## Tests
 

@@ -1,12 +1,10 @@
-from functools import partial
 from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, Header, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from openai import OpenAIError
 from PIL import Image
-from pydantic import SecretStr
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormFile
 
@@ -32,27 +30,10 @@ meals = MealRepository()
 analyses = AnalysisRepository()
 
 
-def gateway_key(
-    request: Request,
-    key: Annotated[SecretStr | None, Header(alias="X-AI-Gateway-Key",
-        description="Optional LiteLLM virtual key, without a Bearer prefix.")] = None,
-):
-    if key is not None:
-        token = key.get_secret_value()
-        if (len(request.headers.getlist("X-AI-Gateway-Key")) != 1 or not token.isascii()
-                or not token.isprintable() or not token or " " in token or "," in token
-                or token.startswith("{{")):
-            raise HTTPException(400, "Supply one raw X-AI-Gateway-Key or omit the header.")
-    return key
-
-
-GatewayKey = Annotated[SecretStr | None, Depends(gateway_key)]
-
-
 def ai_error(exc, message):
     status = getattr(exc, "status_code", None)
     if status in (401, 403):
-        return HTTPException(403, "AI gateway rejected the virtual key or model access.")
+        return HTTPException(403, "AI gateway denied access.")
     if status == 429:
         return HTTPException(429, "AI gateway rate limit reached. Try again later.")
     return HTTPException(503, message)
@@ -74,9 +55,9 @@ def create_user(payload: User):
 
 @router.post("/meals", response_model=schemas.Meal, response_model_exclude_unset=True,
              responses=errors(404))
-def log_meal(payload: MealLog, key: GatewayKey):
+def log_meal(payload: MealLog):
     """Save once. All three statuses represent a persisted meal. Check history before retrying."""
-    return journal.process_meal(meals, analyses, partial(gateway.analyze_meal, key=key), payload)
+    return journal.process_meal(meals, analyses, gateway.analyze_meal, payload)
 
 
 @router.get("/users/{userId}/meals", response_model=schemas.History, response_model_exclude_unset=True)
@@ -90,9 +71,9 @@ def food_patterns(userId: UUID):
 
 
 @router.post("/users/{userId}/meal-suggestions", response_model=schemas.Suggestion, responses=errors(403, 429, 502))
-def suggest(userId: UUID, payload: SuggestionRequest, key: GatewayKey):
+def suggest(userId: UUID, payload: SuggestionRequest):
     try:
-        return journal.suggest_for_profile(meals, partial(gateway.suggest_meal, key=key), str(userId), payload.request)
+        return journal.suggest_for_profile(meals, gateway.suggest_meal, str(userId), payload.request)
     except (OpenAIError, httpx.TransportError) as exc:
         raise ai_error(exc, "Meal suggestions are temporarily unavailable. Please retry.") from None
     except ValueError:
@@ -126,7 +107,7 @@ def record_reading(userId: UUID, payload: Reading):
 
 
 @router.post("/analyze_photo", response_model=schemas.Photo, responses=errors(403, 415, 422, 429, 502))
-async def photo(request: Request, key: GatewayKey, file: Annotated[UploadFile, File(description="One still JPEG, PNG or WebP up to 8 MiB")]):
+async def photo(request: Request, file: Annotated[UploadFile, File(description="One still JPEG, PNG or WebP up to 8 MiB")]):
     """Return an editable preview without saving a meal."""
     form = await request.form()
     if sum(isinstance(value, FormFile) for _, value in form.multi_items()) != 1:
@@ -143,7 +124,7 @@ async def photo(request: Request, key: GatewayKey, file: Annotated[UploadFile, F
     except (OSError, ValueError, SyntaxError):
         raise HTTPException(415, "Choose a valid, still JPEG, PNG or WebP photo.")
     try:
-        result = await run_in_threadpool(gateway.analyze_photo, image, key=key)
+        result = await run_in_threadpool(gateway.analyze_photo, image)
     except (OpenAIError, httpx.TransportError) as exc:
         raise ai_error(exc, "Photo analysis is unavailable. Try again or enter the meal manually.") from None
     if result is None:
